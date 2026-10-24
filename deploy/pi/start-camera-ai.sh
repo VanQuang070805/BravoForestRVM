@@ -24,16 +24,26 @@ case "$camera_only" in
   1|true|yes|on) ;;
   *)
     serial_port=${ARDUINO_SERIAL_PORT:-auto}
-    if [ "$serial_port" = "auto" ]; then
-      if ! "$python_bin" -c 'from serial.tools import list_ports; raise SystemExit(0 if list(list_ports.comports()) else 1)'; then
-        echo "Canh bao: chua thay Arduino; chi mo preview CAMERA_ONLY va khong ghi giao dich." >&2
-        export CAMERA_ONLY=true
-        export AI_ONLY=false
+    arduino_present() {
+      if [ "$serial_port" = "auto" ]; then
+        "$python_bin" -c 'from serial.tools import list_ports; raise SystemExit(0 if list(list_ports.comports()) else 1)'
+      else
+        [ -e "$serial_port" ]
       fi
-    elif [ ! -e "$serial_port" ]; then
+    }
+    # Lúc Pi mới khởi động, USB của Arduino có thể nhận chậm vài giây.
+    waited=0
+    while ! arduino_present && [ "$waited" -lt 20 ]; do
+      sleep 2
+      waited=$((waited + 2))
+    done
+    if ! arduino_present; then
       echo "Canh bao: khong tim thay Arduino tai $serial_port; chi mo preview CAMERA_ONLY va khong ghi giao dich." >&2
+      echo "Controller se tu khoi dong lai o che do day du khi Arduino duoc cam vao." >&2
       export CAMERA_ONLY=true
       export AI_ONLY=false
+      export HARDWARE_TEST=false
+      export ARDUINO_MISSING_FALLBACK=true
     fi
     ;;
 esac

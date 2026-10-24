@@ -52,3 +52,6 @@ tmp/
 
 # Obsolete destructive demo seed; real deployments use the minimal seeds.
 database/seed_operational_demo.sql
+
+# Chứng chỉ tự ký LAN sinh trên từng máy chủ
+infrastructure/certs-lan/

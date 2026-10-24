@@ -44,6 +44,16 @@ type LiveCameraActivity = {
   message: string;
 };
 
+type LiveSensorState = {
+  arduino: boolean;
+  hardwareTest: boolean;
+  ultrasonic: boolean;
+  proximity: boolean;
+  sortDirection: 'LEFT' | 'RIGHT' | null;
+  petDirection: 'LEFT' | 'RIGHT';
+  canDirection: 'LEFT' | 'RIGHT';
+};
+
 type RecentItemResponse = {
   item_id?: string | number;
   item_name?: string;
@@ -75,7 +85,8 @@ function toRecentFeed(value: unknown): RecentFeedItem[] {
 
 function aiClassLabel(value: string) {
   if (value === 'clean_pet') return 'PET sạch';
-  if (value === 'dirty_pet') return 'PET bẩn';
+  if (value === 'dirty_pet') return 'Chai bẩn / còn nhãn';
+  if (value === 'pet_with_cap') return 'Chai còn nắp';
   if (value === 'bottle_cap') return 'Nắp chai';
   if (value === 'can') return 'Lon kim loại';
   return value.replace(/_/g, ' ').toUpperCase();
@@ -120,6 +131,7 @@ export default function Kiosk() {
   const [cameraSource, setCameraSource] = useState<'ai' | 'none'>('none');
   const [cameraMessage, setCameraMessage] = useState('Đang kết nối camera AI của Pi…');
   const [liveCameraActivity, setLiveCameraActivity] = useState<LiveCameraActivity | null>(null);
+  const [liveSensors, setLiveSensors] = useState<LiveSensorState | null>(null);
   const [scanOptions, setScanOptions] = useState<ScanOption[]>([]);
   const [machine, setMachine] = useState<MachineInfo | null>(null);
   const [customer, setCustomer] = useState<KioskCustomer | null>(null);
@@ -169,9 +181,13 @@ export default function Kiosk() {
           status?: string;
           frameAgeMs?: number | null;
           activity?: LiveCameraActivity | null;
+          sensors?: LiveSensorState | null;
         } | null;
         aiReady = response.ok && result?.status === 'ready';
-        if (!stopped) setLiveCameraActivity(result?.activity ?? null);
+        if (!stopped) {
+          setLiveCameraActivity(result?.activity ?? null);
+          setLiveSensors(result?.sensors?.arduino ? result.sensors : null);
+        }
       } catch {
         aiReady = false;
       }
@@ -193,6 +209,7 @@ export default function Kiosk() {
       setCameraImageLoaded(false);
       setCameraMessage('Camera Pi chưa sẵn sàng hoặc đang bận. Mở kiosk bằng lối tắt BravoForest trên Pi; nếu ứng dụng Camera đang mở, hãy đóng rồi thử lại.');
       setLiveCameraActivity(null);
+      setLiveSensors(null);
     };
     void checkCamera();
     const cameraPoll = window.setInterval(() => void checkCamera(), 1000);
@@ -1002,7 +1019,8 @@ export default function Kiosk() {
 
   return (
     <main className="kiosk-shell">
-      <div className="kiosk-screen">
+      {/* Camera AI chỉ cần khi khách đang nạp bao bì (bước 4 "Nạp bao bì", step 3). */}
+      <div className={'kiosk-screen' + (step === 3 ? ' has-camera' : '')}>
         <nav className={'kiosk-progress-bar' + ([1, 2, 3, 4].includes(step) ? ' has-back-action' : step === 5 ? ' has-single-back-action' : '')} aria-label="Tiến trình gửi bao bì">
           {steps.map((stage, index) => (
             <div
@@ -1387,6 +1405,7 @@ export default function Kiosk() {
           </div>
         </section>
 
+        {step === 3 && (
         <aside className="kiosk-camera-panel" aria-label="Camera nhận diện bao bì">
           <div className="kiosk-camera-heading">
             <div>
@@ -1432,14 +1451,27 @@ export default function Kiosk() {
               </div>
             )}
           </div>
+          {liveSensors && (
+            <div className="kiosk-sensor-strip" aria-label="Trạng thái cảm biến">
+              <span className={'kiosk-sensor' + (liveSensors.ultrasonic ? ' is-active' : '')}>
+                <i aria-hidden="true" />Siêu âm: {liveSensors.ultrasonic ? 'có vật' : 'trống'}
+              </span>
+              <span className={'kiosk-sensor' + (liveSensors.proximity ? ' is-active' : '')}>
+                <i aria-hidden="true" />Kim loại: {liveSensors.proximity ? 'phát hiện' : 'không'}
+              </span>
+              {liveSensors.sortDirection && (
+                <span className="kiosk-sensor is-active">
+                  Servo → {liveSensors.sortDirection === liveSensors.canDirection ? 'phía kim loại' : 'phía siêu âm'}
+                </span>
+              )}
+              {liveSensors.hardwareTest && <span className="kiosk-sensor is-test">Test phần cứng, không ghi điểm</span>}
+            </div>
+          )}
           <p className="kiosk-camera-note" aria-live="polite">
-            {step === 3 || step === 4
-              ? 'Kết quả AI chỉ hiện sau khi được lưu vào phiên gửi.'
-              : step === 5
-                ? 'Kết quả của phiên vừa hoàn tất đã được lưu trên máy chủ.'
-                : 'Hãy mở phiên gửi trước khi đưa bao bì vào máy; lượt ngoài phiên không được ghi.'}
+            Kết quả AI chỉ hiện sau khi được lưu vào phiên gửi.
           </p>
         </aside>
+        )}
 
       </div>
     </main>

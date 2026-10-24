@@ -35,6 +35,39 @@ sh deploy/pi/install-api-discovery-autostart.sh
 
 Watcher dùng mDNS (`<hostname>.local`) để tìm các IP của máy tính quản lý, gọi health check và chỉ chọn địa chỉ thực sự truy cập được. Cách này tránh chọn nhầm card mạng ảo WSL/Docker khi máy có nhiều IP. Hai máy cần cùng mạng và mạng đó phải cho phép thiết bị nhìn thấy nhau. Cổng API vẫn giữ nguyên `4000`; nếu API được chuyển sang cổng khác, cập nhật `MANAGEMENT_API_PORT`.
 
+## Chạy máy chủ ngay trên Pi
+
+Khi không có máy tính quản lý trong mạng, Pi có thể tự chạy API, worker, MariaDB, Redis, trang khách hàng và trang quản trị bằng [`infrastructure/docker-compose.server.yml`](../../infrastructure/docker-compose.server.yml). Cùng file này cũng chạy được trên bất kỳ máy nào có Docker. MariaDB và Redis chỉ nằm trong mạng nội bộ Docker.
+
+| Giao diện | Địa chỉ |
+|---|---|
+| Khách hàng trên điện thoại (quét QR kiosk) | `https://raspberrypi.local:3443` hoặc `https://<IP-Pi>:3443` |
+| Khách hàng trên máy tính | `http://raspberrypi.local:3000` hoặc `http://<IP-Pi>:3000` |
+| Quản trị | `http://raspberrypi.local:3001` hoặc `http://<IP-Pi>:3001` |
+| Kiosk (chỉ trên màn hình Pi) | `http://127.0.0.1:3002` |
+| API | `http://<IP-Pi>:4000/api/v1` |
+
+Đổi Wi-Fi hay hotspot không cần đổi cổng hay build lại: trang khách hàng và quản trị gọi API qua cùng địa chỉ đang mở (`/api/v1`), còn kiosk và controller gọi API nội bộ trên Pi. Chỉ IP của Pi thay đổi; dùng `raspberrypi.local` để khỏi phải tra IP (Android cũ có thể không hỗ trợ `.local`, khi đó xem IP bằng `hostname -I`). Các mạng Docker được cố định ở dải `10.231.x.0/24` để không trùng hotspot iPhone `172.20.10.x`.
+
+Trình duyệt điện thoại chỉ cho dùng camera trên trang `https`, nên khách hàng quét QR kiosk qua cổng `3443`. Chứng chỉ là tự ký: lần đầu mở, điện thoại hiện cảnh báo bảo mật, chọn **Nâng cao → Tiếp tục** (Android) hoặc **Hiển thị chi tiết → truy cập trang web** (iPhone). Đổi mạng vẫn dùng được; chạy lại `create-lan-cert.sh` rồi `docker compose ... restart web-proxy` nếu muốn chứng chỉ ghi đúng IP mới.
+
+```sh
+docker run --rm -u "$(id -u):$(id -g)" -v "$PWD/infrastructure:/w/infrastructure" node:22-alpine \
+  node /w/infrastructure/scripts/create-server-env.mjs
+sh infrastructure/scripts/create-lan-cert.sh
+docker compose --env-file infrastructure/.env.server -f infrastructure/docker-compose.server.yml up -d --build
+```
+
+Lần đầu khởi tạo volume, MariaDB tự nạp `database/BravoForest.sql`, `seed_reference_data.sql` và `seed_machine_rvm01.sql`. Database mới không có tài khoản nào; tạo admin bằng `set-admin-password.js` (xem [apps/api/README.md](../../apps/api/README.md)) với `docker compose ... exec api`. Cấp key cho máy và ghi thẳng vào `.env` mà không in key ra màn hình:
+
+```sh
+key=$(docker compose --env-file infrastructure/.env.server -f infrastructure/docker-compose.server.yml \
+  exec -T api node dist/scripts/issue-machine-key.js)
+sed -i "s|^RVM_API_KEY=.*|RVM_API_KEY=$key|" deploy/pi/.env; unset key
+```
+
+Sau đó trong `deploy/pi/.env` đặt `MANAGEMENT_API_HOST=` (trống), `MANAGEMENT_API_URL=http://127.0.0.1:4000/api/v1`, `KIOSK_API_URL=http://host.docker.internal:4000/api/v1`, cùng `RVM_MACHINE_ID`, `PET_RULE_ID`, `CAN_RULE_ID` lấy từ database mới, rồi chạy lại `sh deploy/pi/start.sh` và khởi động lại `bravoforest-camera-ai.service`. Điện thoại khách và trang quản trị trong LAN gọi API qua `http://<IP-Pi>:4000/api/v1`.
+
 ## Sau mỗi lần pull code
 
 ```sh
@@ -77,7 +110,11 @@ sh deploy/pi/stop.sh
 
 Controller hỗ trợ cả sketch gốc `arduino_sorter_test.ino` và sketch [`arduino/bravoforest_rvm/bravoforest_rvm.ino`](arduino/bravoforest_rvm/bravoforest_rvm.ino). Chọn đúng `ARDUINO_PROTOCOL` trong `.env`; không cần nạp lại bo mạch khi dùng sketch gốc. Trên Raspberry Pi OS 64-bit, cài controller một lần:
 
-Với `ARDUINO_PROTOCOL=legacy`, camera cho `clean_pet` và `can` đi xuôi khi vật còn trong khung hình, còn `dirty_pet` và `bottle_cap` đi ngược. Giao dịch chỉ được ghi khi cảm biến siêu âm giữ tín hiệu đủ một giây: nếu cảm biến tiệm cận cũng phát hiện trong khoảng đó thì servo đưa lon sang phải 180°, nếu không thì servo đưa chai sang trái 180°. Servo tự quay về giữa sau mỗi lần phân loại.
+Với `ARDUINO_PROTOCOL=legacy`, camera cho `clean_pet` và `can` đi xuôi khi vật còn trong khung hình, còn `dirty_pet` và `bottle_cap` đi ngược. Siêu âm được tính cộng dồn: tổng thời gian thấy vật trong lượt đạt `ULTRASONIC_HOLD_SECONDS` (mặc định 0,5 giây) là đủ, mất tín hiệu ngắn hơn `ULTRASONIC_DROPOUT_SECONDS` vẫn tính là còn vật. Chai PET: siêu âm xác nhận là servo quay về phía `SERVO_PET_DIRECTION` (mặc định `LEFT`, phía cảm biến siêu âm). Lon: motor chạy tới khi camera không còn thấy lon, sau đó phải có **cả** siêu âm và cảm biến kim loại phát hiện (kim loại chỉ cần chạm một lần trong lượt hoặc trong `PROXIMITY_MEMORY_SECONDS` trước lượt) thì servo mới quay về phía `SERVO_CAN_DIRECTION` (mặc định `RIGHT`). Chưa đủ thì máy tiếp tục chờ tới `SENSOR_CONFIRM_TIMEOUT_SECONDS` (mặc định 20 giây) rồi báo lỗi thiết bị, ghi rõ cảm biến nào chưa xác nhận. Lượt chỉ được ghi hợp lệ sau khi Uno báo `SERVO:DONE`; servo giữ ở phía phân loại `SERVO_HOLD_MS` (mặc định 1200 ms). Lắp đầu dò sang phía khác thì chỉ đổi hai biến này. Servo tự quay về giữa sau mỗi lần phân loại.
+
+Trạng thái `SIEU AM`, `KIM LOAI` và hướng servo được vẽ ở cuối khung camera và trả trong `GET /health` (trường `sensors`), nên kiosk luôn thấy cảm biến đang báo gì. Nếu màn hình báo `KIM LOAI: CO` khi không có kim loại, đặt `PROXIMITY_INVERT=true`.
+
+Để thử phần cứng khi chưa có máy chủ API, đặt `HARDWARE_TEST=true` rồi khởi động lại `bravoforest-camera-ai.service` và mở `http://127.0.0.1:8765/` trên Pi. Controller chạy đủ chu trình AI → motor → siêu âm/kim loại → servo nhưng không gọi API, không lưu hàng đợi và không cộng điểm. Trả về `HARDWARE_TEST=false` trước khi vận hành.
 
 ```sh
 sudo apt update

@@ -28,6 +28,15 @@ from ultralytics import YOLO
 LOG = logging.getLogger("bravoforest-controller")
 VALID_LABELS = {"clean_pet": "PET", "can": "CAN"}
 CONTAINER_LABELS = {"clean_pet", "dirty_pet", "can"}
+# Nhãn suy ra (không phải class của model): chai sạch có nắp vặn sát thân chai.
+CAPPED_PET_LABEL = "pet_with_cap"
+REJECT_REASONS = {
+    "dirty_pet": "Chai bẩn hoặc còn nhãn",
+    CAPPED_PET_LABEL: "Chai còn nắp",
+    "bottle_cap": "Nắp chai rời",
+}
+SERVO_DIRECTIONS = {"LEFT", "RIGHT"}
+HARDWARE_TEST_SESSION_ID = "hardware-test"
 
 
 def env_bool(name: str, default: bool = False) -> bool:
@@ -39,6 +48,7 @@ def env_bool(name: str, default: bool = False) -> bool:
 class Config:
     camera_only: bool
     ai_only: bool
+    hardware_test: bool
     api_url: str
     machine_id: int
     api_key: str
@@ -62,6 +72,19 @@ class Config:
     preview_mode: str
     preview_port: int
     state_db: Path
+    servo_pet_direction: str
+    servo_can_direction: str
+    proximity_invert: bool
+    ultrasonic_hold_seconds: float
+    ultrasonic_dropout_seconds: float
+    proximity_debounce_seconds: float
+    ultrasonic_distance_cm: float
+    proximity_memory_seconds: float
+    sensor_confirm_timeout_seconds: float
+    servo_hold_ms: int
+    servo_flick_deg: int
+    reject_run_on_seconds: float
+    reject_timeout_seconds: float
 
     @classmethod
     def from_environment(cls) -> "Config":
@@ -70,6 +93,8 @@ class Config:
         repository_root = pi_dir.parent.parent
         camera_only = env_bool("CAMERA_ONLY")
         ai_only = env_bool("AI_ONLY")
+        hardware_test = env_bool("HARDWARE_TEST")
+        without_api = camera_only or hardware_test
 
         def configured_path(name: str, default: Path) -> Path:
             path = Path(os.getenv(name, str(default))).expanduser()
@@ -78,8 +103,9 @@ class Config:
         config = cls(
             camera_only=camera_only,
             ai_only=ai_only,
+            hardware_test=hardware_test,
             api_url=os.getenv("MANAGEMENT_API_URL", "").rstrip("/"),
-            machine_id=0 if camera_only else int(os.getenv("RVM_MACHINE_ID", "0")),
+            machine_id=0 if without_api else int(os.getenv("RVM_MACHINE_ID", "0")),
             api_key=os.getenv("RVM_API_KEY", "").strip(),
             pet_rule_id=0 if camera_only else int(os.getenv("PET_RULE_ID", "0")),
             can_rule_id=0 if camera_only else int(os.getenv("CAN_RULE_ID", "0")),
@@ -101,6 +127,26 @@ class Config:
             preview_mode=os.getenv("AI_PREVIEW_MODE", "none").strip().lower(),
             preview_port=int(os.getenv("AI_PREVIEW_PORT", "8765")),
             state_db=configured_path("CONTROLLER_STATE_DB", pi_dir / "controller-state.sqlite3"),
+            # Hướng servo theo phía lắp đầu dò: đổi biến môi trường, không cần sửa code.
+            servo_pet_direction=os.getenv("SERVO_PET_DIRECTION", "LEFT").strip().upper(),
+            servo_can_direction=os.getenv("SERVO_CAN_DIRECTION", "RIGHT").strip().upper(),
+            proximity_invert=env_bool("PROXIMITY_INVERT"),
+            # Tổng thời gian (cộng dồn, không cần liên tục) siêu âm phải thấy vật trong lượt.
+            ultrasonic_hold_seconds=float(os.getenv("ULTRASONIC_HOLD_SECONDS", "1.0")),
+            ultrasonic_dropout_seconds=float(os.getenv("ULTRASONIC_DROPOUT_SECONDS", "0.3")),
+            # Firmware đã lấy mẫu đa số và lọc 120 ms; Pi chỉ lọc thêm một khoảng ngắn.
+            proximity_debounce_seconds=float(os.getenv("PROXIMITY_DEBOUNCE_SECONDS", "0.05")),
+            # Tầm phát hiện của cảm biến siêu âm; gửi xuống Arduino mỗi lần board khởi động.
+            ultrasonic_distance_cm=float(os.getenv("ULTRASONIC_DISTANCE_CM", "15")),
+            # Kim loại chạm đầu dò một lần trong lượt (hoặc ngay trước lượt) là được ghi nhớ.
+            proximity_memory_seconds=float(os.getenv("PROXIMITY_MEMORY_SECONDS", "5")),
+            sensor_confirm_timeout_seconds=float(os.getenv("SENSOR_CONFIRM_TIMEOUT_SECONDS", "20")),
+            servo_hold_ms=int(os.getenv("SERVO_HOLD_MS", "1200")),
+            # Sau khi giữ, servo lùi góc này về phía giữa rồi bật ra lại để vật rơi hẳn; 0 = tắt.
+            servo_flick_deg=int(os.getenv("SERVO_FLICK_DEG", "0")),
+            # Chai bẩn/còn nắp/còn nhãn: chạy ngược thêm sau khi camera hết thấy vật, tối đa REJECT_TIMEOUT.
+            reject_run_on_seconds=float(os.getenv("REJECT_RUN_ON_SECONDS", "2.0")),
+            reject_timeout_seconds=float(os.getenv("REJECT_TIMEOUT_SECONDS", "10")),
         )
         config.validate()
         return config
@@ -109,7 +155,11 @@ class Config:
         errors: list[str] = []
         if self.camera_only and self.ai_only:
             errors.append("CAMERA_ONLY và AI_ONLY không thể bật cùng lúc")
-        if not self.camera_only:
+        if self.hardware_test and (self.camera_only or self.ai_only):
+            errors.append("HARDWARE_TEST không dùng cùng CAMERA_ONLY hoặc AI_ONLY")
+        if self.hardware_test and self.arduino_protocol != "legacy":
+            errors.append("HARDWARE_TEST chỉ hỗ trợ ARDUINO_PROTOCOL=legacy")
+        if not self.camera_only and not self.hardware_test:
             if not self.api_url.startswith(("http://", "https://")):
                 errors.append("MANAGEMENT_API_URL phải bắt đầu bằng http:// hoặc https://")
             if self.machine_id < 1:
@@ -143,6 +193,30 @@ class Config:
             errors.append("AI_PREVIEW_MODE chỉ nhận none, opencv hoặc web")
         if not 1 <= self.preview_port <= 65535:
             errors.append("AI_PREVIEW_PORT phải nằm trong khoảng 1-65535")
+        if {self.servo_pet_direction, self.servo_can_direction} - SERVO_DIRECTIONS:
+            errors.append("SERVO_PET_DIRECTION và SERVO_CAN_DIRECTION chỉ nhận LEFT hoặc RIGHT")
+        elif self.servo_pet_direction == self.servo_can_direction:
+            errors.append("SERVO_PET_DIRECTION và SERVO_CAN_DIRECTION phải là hai phía khác nhau")
+        if not 0.1 <= self.ultrasonic_hold_seconds <= 5.0:
+            errors.append("ULTRASONIC_HOLD_SECONDS phải nằm trong khoảng 0.1-5")
+        if not 0.0 <= self.ultrasonic_dropout_seconds <= 3.0:
+            errors.append("ULTRASONIC_DROPOUT_SECONDS phải nằm trong khoảng 0-3")
+        if not 0.0 <= self.proximity_memory_seconds <= 30.0:
+            errors.append("PROXIMITY_MEMORY_SECONDS phải nằm trong khoảng 0-30")
+        if not 5.0 <= self.sensor_confirm_timeout_seconds <= 120.0:
+            errors.append("SENSOR_CONFIRM_TIMEOUT_SECONDS phải nằm trong khoảng 5-120")
+        if not 200 <= self.servo_hold_ms <= 5000:
+            errors.append("SERVO_HOLD_MS phải nằm trong khoảng 200-5000")
+        if not 0 <= self.servo_flick_deg <= 90:
+            errors.append("SERVO_FLICK_DEG phải nằm trong khoảng 0-90")
+        if not 0.0 <= self.reject_run_on_seconds <= 10.0:
+            errors.append("REJECT_RUN_ON_SECONDS phải nằm trong khoảng 0-10")
+        if not 2.0 <= self.reject_timeout_seconds <= 60.0:
+            errors.append("REJECT_TIMEOUT_SECONDS phải nằm trong khoảng 2-60")
+        if not 0.0 <= self.proximity_debounce_seconds <= 1.0:
+            errors.append("PROXIMITY_DEBOUNCE_SECONDS phải nằm trong khoảng 0-1")
+        if not 3.0 <= self.ultrasonic_distance_cm <= 60.0:
+            errors.append("ULTRASONIC_DISTANCE_CM phải nằm trong khoảng 3-60")
         if errors:
             raise ValueError("; ".join(errors))
 
@@ -398,14 +472,63 @@ class PendingEventStore:
         return row is not None
 
 
+class DryRunEventStore:
+    """HARDWARE_TEST: chạy đủ chu trình phần cứng nhưng không lưu hay gửi giao dịch nào."""
+
+    def add(
+        self,
+        session_id: str,
+        rule_id: int | None,
+        sensor_data: dict[str, Any],
+        reject_reason_id: int | None = None,
+    ) -> str:
+        LOG.info(
+            "[HARDWARE_TEST] Không ghi cơ sở dữ liệu: %s %s",
+            "hợp lệ" if rule_id is not None else "từ chối",
+            json.dumps(sensor_data, ensure_ascii=False),
+        )
+        return f"test-{uuid.uuid4().hex}"
+
+    def pending(self) -> list[dict[str, Any]]:
+        return []
+
+    def remove(self, key: str) -> None:
+        return None
+
+    def has_pending(self, session_id: str) -> bool:
+        return False
+
+
 class ArduinoLink:
-    def __init__(self, port: str, baud: int, protocol: str) -> None:
+    def __init__(
+        self,
+        port: str,
+        baud: int,
+        protocol: str,
+        sort_directions: dict[str, str],
+        ultrasonic_distance_cm: float,
+        servo_hold_ms: int,
+        servo_flick_deg: int,
+    ) -> None:
         resolved_port = self._auto_port() if port.lower() == "auto" else port
         LOG.info("Mở Arduino tại %s (%d baud)", resolved_port, baud)
         self.serial = serial.Serial(resolved_port, baudrate=baud, timeout=0, write_timeout=1)
         self.protocol = protocol
+        self.sort_directions = sort_directions
+        self.ultrasonic_distance_cm = ultrasonic_distance_cm
+        self.servo_hold_ms = servo_hold_ms
+        self.servo_flick_deg = servo_flick_deg
+        self.last_sort_command: str | None = None
         self.buffer = bytearray()
         time.sleep(2.0)  # Most Arduino boards reset when the serial port is opened.
+        self.configure()
+
+    def configure(self) -> None:
+        # Firmware cũ trả UNKNOWN cho các lệnh này và giữ mặc định; không ảnh hưởng chu trình.
+        if self.protocol == "legacy":
+            self.send(f"SET:DISTANCE_CM:{self.ultrasonic_distance_cm:g}")
+            self.send(f"SET:SERVO_HOLD_MS:{self.servo_hold_ms}")
+            self.send(f"SET:SERVO_FLICK_DEG:{self.servo_flick_deg}")
 
     @staticmethod
     def _auto_port() -> str:
@@ -436,11 +559,15 @@ class ArduinoLink:
             return
         self.send(f"ACCEPT {object_type}")
 
-    def sort_legacy(self, object_type: str) -> None:
+    def sort_legacy(self, object_type: str) -> str:
         if self.protocol != "legacy":
             raise RuntimeError("Lệnh phân loại cảm biến chỉ dùng với Arduino legacy")
-        # Theo lắp đặt thực tế: chai sang trái 180°, lon sang phải 180°.
-        self.send("SERVO:LEFT" if object_type == "PET" else "SERVO:RIGHT")
+        # Servo quay về phía đầu dò tương ứng: PET về phía siêu âm, CAN về phía
+        # cảm biến kim loại. Phía lắp đặt lấy từ SERVO_PET_DIRECTION/SERVO_CAN_DIRECTION.
+        direction = self.sort_directions[object_type]
+        self.last_sort_command = f"SERVO:{direction}"
+        self.send(self.last_sort_command)
+        return direction
 
     def reject(self) -> None:
         self.send("MOTOR:REVERSE" if self.protocol == "legacy" else "REJECT")
@@ -571,11 +698,38 @@ class Detection:
     boxes: tuple[tuple[int, int, int, int, str, float], ...] = ()
 
 
+def cap_attached(bottle: tuple[int, int, int, int], cap: tuple[int, int, int, int]) -> bool:
+    """Nắp nằm sát thân chai: theo quy ước nhãn, box chai không bao nắp nên nắp nằm ở đầu chai."""
+    x1, y1, x2, y2 = bottle
+    margin = 0.25 * max(x2 - x1, y2 - y1)
+    cx1, cy1, cx2, cy2 = cap
+    return cx1 <= x2 + margin and cx2 >= x1 - margin and cy1 <= y2 + margin and cy2 >= y1 - margin
+
+
+def pick_detection(boxes: list[tuple[int, int, int, int, str, float]]) -> Detection | None:
+    # Ưu tiên vật chứa đầy đủ (chai/lon) hơn nắp rời, rồi chọn kết quả tin cậy nhất.
+    containers = [box for box in boxes if box[4] in CONTAINER_LABELS]
+    ranked = containers or boxes
+    if not ranked:
+        return None
+    x1, y1, x2, y2, label, confidence = max(ranked, key=lambda box: box[5])
+    if label == "clean_pet" and any(
+        box[4] == "bottle_cap" and cap_attached((x1, y1, x2, y2), box[:4]) for box in boxes
+    ):
+        # Chai sạch nhưng còn vặn nắp: không đạt chuẩn, phải trả ra như chai bẩn.
+        label = CAPPED_PET_LABEL
+    return Detection(label, confidence, tuple(boxes))
+
+
 class VisionController:
     def __init__(self, config: Config) -> None:
         self.config = config
-        self.api = None if config.camera_only else MachineApi(config)
-        self.events = None if config.camera_only else PendingEventStore(config.state_db)
+        self.api = None if config.camera_only or config.hardware_test else MachineApi(config)
+        self.events: PendingEventStore | DryRunEventStore | None = (
+            None if config.camera_only
+            else DryRunEventStore() if config.hardware_test
+            else PendingEventStore(config.state_db)
+        )
         self.model = YOLO(str(config.model_path), task="detect")
         raw_names = self.model.names.values() if isinstance(self.model.names, dict) else self.model.names
         model_labels = {str(name).strip().lower() for name in raw_names}
@@ -585,6 +739,10 @@ class VisionController:
         LOG.info("Model labels: %s", ", ".join(sorted(model_labels)))
 
         self.reject_reason_ids: dict[str, int] = {}
+        if config.hardware_test:
+            # Giá trị giữ chỗ cho DryRunEventStore; không bao giờ được gửi tới API.
+            self.reject_reason_ids = {"SENSOR_REJECTED": 0, "UNSUPPORTED_MATERIAL": 0}
+            LOG.warning("Đang chạy HARDWARE_TEST: chạy camera, motor, cảm biến và servo nhưng KHÔNG ghi điểm")
         if self.api:
             try:
                 options = self.api.scan_options()
@@ -637,7 +795,19 @@ class VisionController:
 
         self.arduino = (
             None if config.camera_only or config.ai_only
-            else ArduinoLink(config.serial_port, config.serial_baud, config.arduino_protocol)
+            else ArduinoLink(
+                config.serial_port,
+                config.serial_baud,
+                config.arduino_protocol,
+                {"PET": config.servo_pet_direction, "CAN": config.servo_can_direction},
+                config.ultrasonic_distance_cm,
+                config.servo_hold_ms,
+                config.servo_flick_deg,
+            )
+        )
+        LOG.info(
+            "Hướng servo: PET -> %s, CAN -> %s; đảo tín hiệu kim loại: %s",
+            config.servo_pet_direction, config.servo_can_direction, config.proximity_invert,
         )
         try:
             self.camera = Camera(config)
@@ -649,19 +819,34 @@ class VisionController:
         self.pending_object: dict[str, Any] | None = None
         self.candidate_label: str | None = None
         self.candidate_frames = 0
+        self.candidate_cap_seen = False
+        self.reject_clear_at: float | None = None
         self.clear_frames = 0
         self.hardware_action_until = 0.0
         self.legacy_cycle_started_at = 0.0
         self.ultrasonic_has_object = False
-        self.ultrasonic_since: float | None = None
         self.ultrasonic_raw_state = False
         self.ultrasonic_raw_since = time.monotonic()
+        self.ultrasonic_last_present_at: float | None = None
+        # Thời gian siêu âm thấy vật, cộng dồn trong lượt FEEDING hiện tại.
+        self.ultrasonic_accumulated = 0.0
+        # Chỉ đếm khi siêu âm đã trống ít nhất một lần trong lượt (có vật MỚI đi vào), để
+        # khung máy, cánh gạt hay vật cũ nằm trước cảm biến không xác nhận nhầm nhiều lượt.
+        self.ultrasonic_armed = True
+        self.ultrasonic_busy_since: float | None = None
+        self.ultrasonic_stuck_warned = False
+        self.sensor_tick_at = time.monotonic()
         self.proximity_has_can = False
         self.proximity_activated_at: float | None = None
+        self.proximity_last_active_at: float | None = None
         self.proximity_raw_state = False
         self.proximity_raw_since = time.monotonic()
-        self.proximity_seen_during_gate = False
+        self.proximity_stuck_warned = False
+        # Kim loại của lượt trước không được tính cho lượt sau.
+        self.last_cycle_finished_at = 0.0
         self.legacy_motor_stopped = True
+        self.last_sort_direction: str | None = None
+        self.last_sort_at = 0.0
         self.active_session_id: str | None = None
         self.active_session_status = "IDLE"
         self.finish_requested = False
@@ -674,7 +859,28 @@ class VisionController:
         if self.live_activity and self.live_activity_until and time.monotonic() >= self.live_activity_until:
             self.live_activity = None
             self.live_activity_until = 0.0
-        return {"activity": self.live_activity}
+        return {"activity": self.live_activity, "sensors": self.sensor_state()}
+
+    def sensor_state(self) -> dict[str, Any]:
+        recent_sort = self.last_sort_direction if time.monotonic() - self.last_sort_at <= 5.0 else None
+        return {
+            "arduino": self.arduino is not None,
+            "hardwareTest": self.config.hardware_test,
+            "mode": self.mode,
+            "ultrasonic": self.ultrasonic_has_object,
+            "proximity": self.proximity_has_can,
+            "sortDirection": recent_sort,
+            "petDirection": self.config.servo_pet_direction,
+            "canDirection": self.config.servo_can_direction,
+        }
+
+    def rule_for(self, object_type: str | None) -> int:
+        if object_type is None:
+            return 0
+        if self.config.hardware_test:
+            # Chỉ đánh dấu loại được hỗ trợ; DryRunEventStore không gửi rule tới API.
+            return 1
+        return self.config.pet_rule_id if object_type == "PET" else self.config.can_rule_id
 
     def set_live_activity(
         self,
@@ -686,6 +892,10 @@ class VisionController:
         event_key: str | None = None,
         expires_in: float = 0.0,
     ) -> None:
+        if self.config.hardware_test and status == "SYNCING":
+            # Không có API nên không có bước đồng bộ; hiển thị kết quả test rồi tự xóa.
+            message = "Test phần cứng: cơ cấu đã phân loại xong, không ghi điểm."
+            expires_in = 8.0
         self.live_activity = {
             "id": event_key or f"ai-{int(time.time() * 1000)}",
             "status": status,
@@ -705,7 +915,6 @@ class VisionController:
         )[0]
         if result.boxes is None:
             raise RuntimeError("best.pt không phải model object detection có bounding boxes")
-        candidates: list[Detection] = []
         detected_boxes: list[tuple[int, int, int, int, str, float]] = []
         for box in result.boxes:
             confidence = float(box.conf[0])
@@ -713,15 +922,7 @@ class VisionController:
             label = str(result.names[class_id]).strip().lower()
             x1, y1, x2, y2 = (int(round(value)) for value in box.xyxy[0].tolist())
             detected_boxes.append((x1, y1, x2, y2, label, confidence))
-            candidates.append(Detection(label, confidence))
-        # A cap can be detected inside a complete bottle. Prefer a full
-        # container class whenever one exists, then choose the most confident
-        # result in that group.
-        container_candidates = [item for item in candidates if item.label in CONTAINER_LABELS]
-        ranked = container_candidates or candidates
-        best = max(ranked, key=lambda item: item.confidence, default=None)
-        if best is not None:
-            best.boxes = tuple(detected_boxes)
+        best = pick_detection(detected_boxes)
         needs_preview = (
             self.config.show_preview or self.config.preview_mode != "none"
             if render_preview is None else render_preview
@@ -730,11 +931,14 @@ class VisionController:
         return best, annotated
 
     def update_candidate(self, detection: Detection | None) -> bool:
-        label = detection.label if detection else None
-        if label is None:
+        if detection is None:
             self.candidate_label = None
             self.candidate_frames = 0
+            self.candidate_cap_seen = False
             return False
+        # Chai sạch và chai còn nắp là cùng một vật; model có lúc bỏ sót nắp nên chỉ cần
+        # một khung hình thấy nắp là cả lượt bị coi là chai còn nắp.
+        label = "clean_pet" if detection.label == CAPPED_PET_LABEL else detection.label
         if label == self.candidate_label:
             self.candidate_frames += 1
         elif self.candidate_frames > 1:
@@ -744,33 +948,85 @@ class VisionController:
         else:
             self.candidate_label = label
             self.candidate_frames = 1
-        return label == self.candidate_label and self.candidate_frames >= self.config.stable_frames
+            self.candidate_cap_seen = False
+        if detection.label == CAPPED_PET_LABEL:
+            self.candidate_cap_seen = True
+        stable = self.candidate_frames >= self.config.stable_frames
+        if stable and label == "clean_pet" and self.candidate_cap_seen:
+            detection.label = CAPPED_PET_LABEL
+        return stable
 
     def _update_legacy_sensor_states(self) -> None:
         """Debounce noisy digital inputs before they can affect points."""
         now = time.monotonic()
-        if self.ultrasonic_raw_state != self.ultrasonic_has_object and now - self.ultrasonic_raw_since >= 0.15:
-            self.ultrasonic_has_object = self.ultrasonic_raw_state
-            if self.ultrasonic_has_object:
-                self.ultrasonic_since = now
-                self.proximity_seen_during_gate = bool(
-                    self.proximity_activated_at is not None
-                    and now - self.proximity_activated_at <= 1.0
-                )
-            else:
-                self.ultrasonic_since = None
-                self.proximity_seen_during_gate = False
+        elapsed = now - self.sensor_tick_at
+        self.sensor_tick_at = now
+        # Firmware đã lọc nhiễu 150 ms. Mặt chai PET cong làm sóng siêu âm phản xạ
+        # chập chờn, nên chỉ coi là hết vật khi mất tín hiệu lâu hơn khoảng dropout.
+        if self.ultrasonic_raw_state:
+            self.ultrasonic_last_present_at = now
+        ultrasonic_present = self.ultrasonic_raw_state or bool(
+            self.ultrasonic_last_present_at is not None
+            and now - self.ultrasonic_last_present_at <= self.config.ultrasonic_dropout_seconds
+        )
+        if ultrasonic_present != self.ultrasonic_has_object:
+            self.ultrasonic_has_object = ultrasonic_present
             LOG.info("Cảm biến siêu âm ổn định: %s", int(self.ultrasonic_has_object))
+        if not self.ultrasonic_has_object:
+            self.ultrasonic_armed = True
+        # Cộng dồn thay vì đòi liên tục: vật lắc hay trượt qua lại vẫn đủ thời gian xác nhận.
+        if self.mode == "FEEDING" and self.ultrasonic_armed and self.ultrasonic_has_object:
+            self.ultrasonic_accumulated += elapsed
 
-        if self.proximity_raw_state != self.proximity_has_can and now - self.proximity_raw_since >= 0.30:
+        if self.ultrasonic_has_object and self.mode == "IDLE":
+            self.ultrasonic_busy_since = self.ultrasonic_busy_since or now
+            if not self.ultrasonic_stuck_warned and now - self.ultrasonic_busy_since >= 30.0:
+                self.ultrasonic_stuck_warned = True
+                LOG.warning(
+                    "Cảm biến siêu âm báo có vật liên tục 30 giây khi máy rảnh: có thể đang thấy khung máy "
+                    "hoặc cánh gạt. Giảm ULTRASONIC_DISTANCE_CM hoặc chỉnh hướng cảm biến."
+                )
+        else:
+            self.ultrasonic_busy_since = None
+            self.ultrasonic_stuck_warned = False
+
+        if self.proximity_raw_state != self.proximity_has_can and now - self.proximity_raw_since >= self.config.proximity_debounce_seconds:
             self.proximity_has_can = self.proximity_raw_state
             if self.proximity_has_can:
                 self.proximity_activated_at = now
-                if self.ultrasonic_has_object:
-                    self.proximity_seen_during_gate = True
+            else:
+                self.proximity_stuck_warned = False
             LOG.info("Cảm biến kim loại ổn định: %s", int(self.proximity_has_can))
+        if self.proximity_has_can:
+            self.proximity_last_active_at = now
+
+        if (
+            self.proximity_has_can and not self.proximity_stuck_warned and self.mode == "IDLE"
+            and self.proximity_activated_at is not None and now - self.proximity_activated_at >= 30.0
+        ):
+            self.proximity_stuck_warned = True
+            LOG.warning(
+                "Cảm biến kim loại báo có kim loại liên tục 30 giây. Nếu trước đầu dò không có kim loại, "
+                "hãy đảo PROXIMITY_INVERT trong deploy/pi/.env"
+            )
+
+    def proximity_seen_for_cycle(self) -> bool:
+        """Kim loại đã chạm đầu dò trong lượt này, hoặc trong PROXIMITY_MEMORY_SECONDS ngay trước lượt."""
+        if self.proximity_last_active_at is None:
+            return False
+        window_start = max(
+            self.legacy_cycle_started_at - self.config.proximity_memory_seconds,
+            self.last_cycle_finished_at,
+        )
+        return self.proximity_last_active_at >= window_start
 
     def refresh_active_session(self) -> None:
+        if self.config.hardware_test:
+            # Phiên giả lập chỉ tồn tại trong RAM để chạy chu trình cơ khí; không có user, không có điểm.
+            self.active_session_id = HARDWARE_TEST_SESSION_ID
+            self.active_session_status = "DEPOSITING"
+            self.finish_requested = False
+            return
         if self.api is None:
             return
         now = time.monotonic()
@@ -853,10 +1109,37 @@ class VisionController:
                     self.ultrasonic_raw_since = time.monotonic()
                 continue
             if self.arduino.protocol == "legacy" and line.startswith("PROXIMITY:"):
-                raw_state = line.endswith(":1")
+                raw_state = line.endswith(":1") != self.config.proximity_invert
                 if raw_state != self.proximity_raw_state:
                     self.proximity_raw_state = raw_state
                     self.proximity_raw_since = time.monotonic()
+                continue
+            if (
+                self.arduino.protocol == "legacy" and line.startswith("SERVO:DONE")
+                and self.mode == "SORTING" and self.pending_object is not None
+            ):
+                # Servo đã quay tới phía phân loại và về giữa: chốt lượt ngay, không chờ hết giờ dự phòng.
+                self.pending_object["servoDone"] = True
+                self.hardware_action_until = time.monotonic()
+                continue
+            if line == "READY":
+                # Board vừa khởi động lại thì cấu hình về mặc định; gửi lại tầm siêu âm.
+                self.arduino.configure()
+            if (
+                line == "READY" and self.arduino.protocol == "legacy"
+                and self.pending_object is not None and self.mode in {"FEEDING", "SORTING"}
+            ):
+                # Uno tự reset giữa chu trình (thường do motor kéo sụt nguồn 5V). Vật vẫn
+                # còn trong máy nên gửi lại lệnh đang dở thay vì âm thầm bỏ chu trình.
+                LOG.warning(
+                    "Arduino khởi động lại khi đang %s; gửi lại lệnh. Hãy cấp nguồn riêng cho driver motor "
+                    "và nối chung GND với Arduino.",
+                    self.mode,
+                )
+                if self.mode == "FEEDING" and not self.legacy_motor_stopped:
+                    self.arduino.accept(str(self.pending_object["objectType"]))
+                elif self.mode == "SORTING" and self.arduino.last_sort_command:
+                    self.arduino.send(self.arduino.last_sort_command)
                 continue
             if line == "READY":
                 self.mode = "IDLE"
@@ -948,10 +1231,13 @@ class VisionController:
                     "aiClass": pending["label"],
                     "aiConfidence": round(float(pending["confidence"]), 4),
                     "ultrasonicConfirmed": True,
+                    "ultrasonicSeconds": pending.get("ultrasonicSeconds"),
+                    "servoDone": bool(pending.get("servoDone")),
                     "proximityDetectedCan": bool(pending.get("proximityDetectedCan")),
                     "aiObjectType": pending.get("objectType"),
                     "sensorObjectType": pending.get("sensorObjectType"),
                     "sensorConsistent": bool(pending.get("sensorConsistent")),
+                    "sortDirection": pending.get("sortDirection"),
                     "mechanismCompleted": True,
                     "classificationAccepted": rule_id > 0 and bool(pending.get("classificationConfirmed")),
                 }
@@ -988,12 +1274,8 @@ class VisionController:
         now = time.monotonic()
         self.clear_frames = 0
         self.legacy_cycle_started_at = now
-        self.ultrasonic_since = now if self.ultrasonic_has_object else None
-        self.proximity_seen_during_gate = bool(
-            self.ultrasonic_has_object
-            and self.proximity_activated_at is not None
-            and now - self.proximity_activated_at <= 1.0
-        )
+        self.ultrasonic_accumulated = 0.0
+        self.ultrasonic_armed = not self.ultrasonic_has_object
         self.candidate_label = None
         self.candidate_frames = 0
 
@@ -1015,7 +1297,7 @@ class VisionController:
             LOG.info("AI cho vật hợp lệ đi vào: %s (%.3f)", detection.label, detection.confidence)
             return
 
-        reason = f"AI từ chối vật thể: {detection.label}"
+        reason = REJECT_REASONS.get(detection.label, f"AI từ chối vật thể: {detection.label}")
         event_key = self.events.add(
             self.active_session_id,
             None,
@@ -1031,11 +1313,12 @@ class VisionController:
         )
         self.set_live_activity(
             "REJECTED_AI", label=detection.label, confidence=detection.confidence,
-            message="AI xác định vật thể không thuộc loại máy hỗ trợ.", event_key=event_key, expires_in=8.0,
+            message=f"{reason}: không nhận, băng chuyền đang đưa vật ra ngoài.", event_key=event_key, expires_in=10.0,
         )
         self.pending_object = None
         self.arduino.reject()
         self.legacy_motor_stopped = False
+        self.reject_clear_at = None
         self.mode = "REJECTING"
         LOG.info("AI trả ngược vật không hợp lệ: %s", detection.label)
 
@@ -1046,34 +1329,52 @@ class VisionController:
         # physical object reached the gate. Metal sensing confirms CAN, but can
         # never change an AI clean_pet result into the CAN rule.
         object_type = str(self.pending_object["objectType"])
-        sensor_type = "CAN" if self.proximity_seen_during_gate else "PET"
+        proximity_seen = self.proximity_seen_for_cycle()
+        sensor_type = "CAN" if proximity_seen else "PET"
         rule_id = int(self.pending_object["ruleId"])
         sensor_consistent = object_type == sensor_type
-        classification_confirmed = object_type == "PET" or self.proximity_seen_during_gate
-        self.pending_object["proximityDetectedCan"] = self.proximity_seen_during_gate
+        classification_confirmed = object_type == "PET" or proximity_seen
+        self.last_cycle_finished_at = time.monotonic()
+        self.pending_object["proximityDetectedCan"] = proximity_seen
+        self.pending_object["ultrasonicSeconds"] = round(self.ultrasonic_accumulated, 2)
         self.pending_object["sensorObjectType"] = sensor_type
         self.pending_object["sensorConsistent"] = sensor_consistent
         self.pending_object["classificationConfirmed"] = classification_confirmed
         self.arduino.stop()
         self.legacy_motor_stopped = True
+        direction: str | None = None
         if classification_confirmed:
-            self.arduino.sort_legacy(object_type)
+            direction = self.arduino.sort_legacy(object_type)
+            self.last_sort_direction = direction
+            self.last_sort_at = time.monotonic()
         else:
+            self.arduino.last_sort_command = None
             self.arduino.reject()
-        self.ultrasonic_since = None
-        self.proximity_seen_during_gate = False
+        self.pending_object["sortDirection"] = direction
+        self.pending_object["servoDone"] = False
+        self.ultrasonic_accumulated = 0.0
         self.mode = "SORTING"
         self.set_live_activity(
             "SORTING", label=str(self.pending_object["label"]),
             confidence=float(self.pending_object["confidence"]),
-            message=f"Đã nhận {object_type}; cơ cấu đang phân loại.",
+            message=(
+                f"Đã nhận {object_type}; servo quay {direction} về phía "
+                f"{'cảm biến kim loại' if object_type == 'CAN' else 'cảm biến siêu âm'}."
+                if direction else "Cảm biến kim loại chưa xác nhận lon; đang trả vật ra."
+            ),
         )
-        self.hardware_action_until = time.monotonic() + 1.3
+        # Servo: chờ firmware báo SERVO:DONE (đã quay về giữa); nếu firmware cũ không báo
+        # thì hết thời gian giữ + quay về + dự phòng mới chốt. Trả vật (không quay servo) giữ 1,3 s.
+        self.hardware_action_until = time.monotonic() + (
+            self.config.servo_hold_ms / 1000 + (0.6 if self.config.servo_flick_deg else 0) + 0.4 + 2.0
+            if direction else 1.3
+        )
         LOG.info(
-            "AI=%s, cảm biến=%s, đủ điều kiện=%s; chờ cơ cấu hoàn tất",
+            "AI=%s, cảm biến=%s, đủ điều kiện=%s, servo=%s; chờ cơ cấu hoàn tất",
             object_type,
             sensor_type,
             classification_confirmed,
+            direction or "không quay",
         )
 
     def handle_legacy_cycle(self, detection: Detection | None) -> None:
@@ -1082,15 +1383,6 @@ class VisionController:
         now = time.monotonic()
 
         if self.mode == "FEEDING":
-            if self.ultrasonic_has_object:
-                if self.ultrasonic_since is None:
-                    self.ultrasonic_since = now
-                if now - self.ultrasonic_since >= 1.0:
-                    self.finish_legacy_sensor_sort()
-                    return
-            else:
-                self.ultrasonic_since = None
-
             camera_accepts_object = bool(detection and detection.label in VALID_LABELS)
             if not camera_accepts_object:
                 self.clear_frames += 1
@@ -1103,9 +1395,41 @@ class VisionController:
                     self.arduino.accept(VALID_LABELS[detection.label])
                     self.legacy_motor_stopped = False
 
-            if now - self.legacy_cycle_started_at >= 10.0:
+            ultrasonic_ok = self.ultrasonic_accumulated >= self.config.ultrasonic_hold_seconds
+            object_type = str(self.pending_object["objectType"]) if self.pending_object else ""
+            if object_type == "CAN":
+                # Lon: motor chạy tới khi camera không còn thấy lon, rồi phải có CẢ siêu âm
+                # và cảm biến kim loại phát hiện vật thì servo mới quay; chưa đủ thì tiếp tục chờ.
+                motor_phase_done = self.legacy_motor_stopped and self.clear_frames >= self.config.clear_frames
+                proximity_ok = self.proximity_seen_for_cycle()
+                if motor_phase_done and ultrasonic_ok and proximity_ok:
+                    self.finish_legacy_sensor_sort()
+                    return
+                if motor_phase_done and self.pending_object is not None and not self.pending_object.get("awaitingSensors"):
+                    self.pending_object["awaitingSensors"] = True
+                    self.set_live_activity(
+                        "PROCESSING", label=str(self.pending_object["label"]),
+                        confidence=float(self.pending_object["confidence"]),
+                        message="Đang chờ cảm biến siêu âm và cảm biến kim loại cùng xác nhận lon.",
+                    )
+            elif ultrasonic_ok:
+                self.finish_legacy_sensor_sort()
+                return
+
+            timeout = self.config.sensor_confirm_timeout_seconds
+            if now - self.legacy_cycle_started_at >= timeout:
                 self.arduino.stop()
                 self.legacy_motor_stopped = True
+                self.last_cycle_finished_at = now
+                missing: list[str] = []
+                if not ultrasonic_ok:
+                    missing.append("cảm biến siêu âm")
+                if object_type == "CAN" and not self.proximity_seen_for_cycle():
+                    missing.append("cảm biến kim loại")
+                if not missing:
+                    # Đủ cảm biến nhưng camera vẫn thấy lon nên motor chưa xong giai đoạn đưa vào.
+                    missing.append("camera (vật chưa ra khỏi khung hình)")
+                missing_text = " và ".join(missing)
                 if self.pending_object is not None and self.events is not None:
                     event_key = self.events.add(
                         str(self.pending_object["sessionId"]),
@@ -1115,15 +1439,17 @@ class VisionController:
                             "classificationSource": "CAMERA_AI_AND_ARDUINO",
                             "aiClass": self.pending_object["label"],
                             "aiConfidence": round(float(self.pending_object["confidence"]), 4),
+                            "ultrasonicSeconds": round(self.ultrasonic_accumulated, 2),
+                            "proximityDetectedCan": self.proximity_seen_for_cycle(),
                             "classificationAccepted": False,
-                            "reason": "Cảm biến siêu âm không xác nhận vật thể trong 10 giây",
+                            "reason": f"{missing_text.capitalize()} chưa xác nhận vật thể trong {timeout:g} giây",
                         },
                         reject_reason_id=self.reject_reason_ids["SENSOR_REJECTED"],
                     )
                     self.set_live_activity(
                         "HARDWARE_ERROR", label=str(self.pending_object["label"]),
                         confidence=float(self.pending_object["confidence"]),
-                        message="AI đã nhận diện nhưng cảm biến siêu âm chưa xác nhận vật thể.",
+                        message=f"AI đã nhận diện nhưng {missing_text} chưa xác nhận vật thể.",
                         event_key=event_key, expires_in=12.0,
                     )
                 self.pending_object = None
@@ -1138,23 +1464,28 @@ class VisionController:
                 self.clear_frames = 0
                 return
             self.clear_frames = self.clear_frames + 1 if detection is None else 0
-            expired = now - self.legacy_cycle_started_at >= 6.0
-            if self.clear_frames >= self.config.clear_frames or expired:
+            if self.clear_frames >= self.config.clear_frames:
+                if self.reject_clear_at is None:
+                    self.reject_clear_at = now
+            else:
+                self.reject_clear_at = None
+            # Camera hết thấy vật chưa có nghĩa vật đã ra khỏi máy: chạy ngược thêm một
+            # khoảng REJECT_RUN_ON_SECONDS để đẩy hẳn chai ra ngoài.
+            ejected = self.reject_clear_at is not None and now - self.reject_clear_at >= self.config.reject_run_on_seconds
+            expired = now - self.legacy_cycle_started_at >= self.config.reject_timeout_seconds
+            if ejected or expired:
                 self.arduino.stop()
                 self.legacy_motor_stopped = True
                 self.mode = "IDLE" if expired or self.finish_requested else "WAIT_CLEAR"
                 self.clear_frames = 0
+                self.reject_clear_at = None
 
     def handle_idle_detection(self, detection: Detection | None, stable: bool) -> None:
         if not detection or not stable:
             return
 
         object_type = VALID_LABELS.get(detection.label)
-        rule_id = (
-            self.config.pet_rule_id if object_type == "PET"
-            else self.config.can_rule_id if object_type == "CAN"
-            else 0
-        )
+        rule_id = self.rule_for(object_type)
         has_active_rule = rule_id > 0
         if self.arduino is not None and self.arduino.protocol == "legacy":
             if (
@@ -1191,7 +1522,7 @@ class VisionController:
             )
         else:
             if object_type is None:
-                reason = f"class không hợp lệ: {detection.label}"
+                reason = REJECT_REASONS.get(detection.label, f"class không hợp lệ: {detection.label}")
             elif not has_active_rule:
                 reason = f"chưa có rule {object_type} đang hoạt động trong database"
             else:
@@ -1254,7 +1585,7 @@ class VisionController:
             })
             LOG.info("AI_ONLY chấp nhận %s (%.3f), đã xếp hàng giao dịch %s", detection.label, detection.confidence, key)
         else:
-            reason = f"class không hợp lệ: {detection.label}" if object_type is None else f"chưa có rule {object_type} đang hoạt động trong database"
+            reason = REJECT_REASONS.get(detection.label, f"class không hợp lệ: {detection.label}") if object_type is None else f"chưa có rule {object_type} đang hoạt động trong database"
             key = self.events.add(session_id, None, {
                 "source": "pi-yolo-ai",
                 "classificationSource": "CAMERA_AI",
@@ -1346,6 +1677,24 @@ class VisionController:
                     2,
                     cv2.LINE_AA,
                 )
+                # Font OpenCV không có dấu tiếng Việt nên dòng trạng thái cảm biến dùng ASCII.
+                sensors = self.sensor_state()
+                sensor_text = (
+                    f"SIEU AM: {'CO VAT' if sensors['ultrasonic'] else 'TRONG'} | "
+                    f"KIM LOAI: {'CO' if sensors['proximity'] else 'KHONG'}"
+                )
+                if sensors["sortDirection"]:
+                    sensor_text += f" | SERVO -> {sensors['sortDirection']}"
+                frame_height = preview_frame.shape[0]
+                cv2.putText(
+                    preview_frame, sensor_text, (14, frame_height - 16),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA,
+                )
+                if self.config.hardware_test:
+                    cv2.putText(
+                        preview_frame, "TEST PHAN CUNG - KHONG GHI DIEM", (14, 56),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 190, 255), 2, cv2.LINE_AA,
+                    )
                 web_preview.update(preview_frame)
 
         preview_thread = threading.Thread(
@@ -1521,8 +1870,18 @@ class VisionController:
             )
             capture_thread.start()
             sequence = 0
+        # start-camera-ai.sh chuyển sang CAMERA_ONLY khi lúc khởi động chưa thấy Arduino.
+        # Thoát khi Arduino xuất hiện để systemd (Restart=always) chạy lại ở chế độ đầy đủ.
+        waiting_for_arduino = env_bool("ARDUINO_MISSING_FALLBACK")
+        next_arduino_check = 0.0
         try:
             while True:
+                if waiting_for_arduino and time.monotonic() >= next_arduino_check:
+                    next_arduino_check = time.monotonic() + 2.0
+                    port = self.config.serial_port
+                    if (list(list_ports.comports()) if port.lower() == "auto" else Path(port).exists()):
+                        LOG.warning("Đã thấy Arduino tại %s; khởi động lại controller ở chế độ đầy đủ", port)
+                        break
                 if self.config.ai_only:
                     self.refresh_active_session()
                     self.flush_events()

@@ -1,0 +1,92 @@
+# Máy chủ BravoForest chạy trên một máy bất kỳ trong LAN (kể cả ngay trên Raspberry Pi):
+# API + worker + MariaDB + Redis + trang khách hàng (:3000) + trang quản trị (:3001).
+# Hai trang web gọi API qua cùng origin (/api/v1 do nginx chuyển tiếp), nên đổi mạng hay
+# đổi IP không cần build lại. MariaDB và Redis chỉ nằm trong mạng nội bộ của Docker.
+#
+#   node infrastructure/scripts/create-server-env.mjs      # tạo infrastructure/.env.server một lần
+#   docker compose --env-file infrastructure/.env.server -f infrastructure/docker-compose.server.yml up -d --build
+#
+# Lần đầu khởi tạo volume, MariaDB tự nạp schema, seed tham chiếu và seed máy RVM-01.
+name: bravoforest-server
+
+services:
+  mariadb:
+    image: mariadb:11.4
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: BravoForest
+      MARIADB_USER: "${MARIADB_USER:?Chạy create-server-env.mjs để tạo .env.server}"
+      MARIADB_USER_HOST: "%"
+      MARIADB_PASSWORD: "${MARIADB_PASSWORD:?Chạy create-server-env.mjs để tạo .env.server}"
+      MARIADB_ROOT_PASSWORD: "${MARIADB_ROOT_PASSWORD:?Chạy create-server-env.mjs để tạo .env.server}"
+    volumes:
+      - mariadb_data:/var/lib/mysql
+      - ../database:/bravoforest-database:ro
+      - ./mariadb-init/00-bravoforest-schema.sh:/docker-entrypoint-initdb.d/00-bravoforest-schema.sh:ro
+      - ./mariadb-init/10-runtime-grants.sh:/docker-entrypoint-initdb.d/10-runtime-grants.sh:ro
+    networks: [private_data]
+    healthcheck: { test: [CMD, healthcheck.sh, --connect, --innodb_initialized], interval: 10s, timeout: 5s, retries: 10 }
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    environment: { REDIS_PASSWORD: "${REDIS_PASSWORD:?Chạy create-server-env.mjs để tạo .env.server}" }
+    command: [sh, -c, 'exec redis-server --appendonly yes --requirepass "$${REDIS_PASSWORD}"']
+    volumes: [redis_data:/data]
+    networks: [private_data]
+    healthcheck: { test: [CMD-SHELL, 'redis-cli --no-auth-warning -a "$${REDIS_PASSWORD}" ping | grep -q PONG'], interval: 10s, timeout: 5s, retries: 10 }
+  api:
+    build: { context: .., dockerfile: infrastructure/docker/api.Dockerfile }
+    restart: unless-stopped
+    env_file: [.env.server]
+    environment: &api_environment
+      # development: chấp nhận origin LAN http ở cổng 3000/3001/3002 và cookie không Secure.
+      NODE_ENV: development
+      PORT: "4000"
+      DB_HOST: mariadb
+      DB_PORT: "3306"
+      DB_NAME: BravoForest
+      DB_USER: "${MARIADB_USER}"
+      DB_PASSWORD: "${MARIADB_PASSWORD}"
+      REDIS_URL: "redis://:${REDIS_PASSWORD}@redis:6379"
+    ports: ["${API_PUBLISH_PORT:-4000}:4000"]
+    networks: [api_edge, private_data]
+    depends_on: { mariadb: { condition: service_healthy }, redis: { condition: service_healthy } }
+    healthcheck: { test: [CMD, node, -e, "fetch('http://127.0.0.1:4000/api/v1/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"], interval: 20s, timeout: 5s, retries: 5 }
+  worker:
+    build: { context: .., dockerfile: infrastructure/docker/api.Dockerfile }
+    command: node dist/worker.js
+    restart: unless-stopped
+    env_file: [.env.server]
+    environment: *api_environment
+    networks: [api_edge, private_data]
+    depends_on: { mariadb: { condition: service_healthy }, redis: { condition: service_healthy } }
+  customer-web:
+    build: { context: .., dockerfile: infrastructure/docker/customer-web.Dockerfile }
+    restart: unless-stopped
+    networks: [api_edge]
+    depends_on: { api: { condition: service_healthy } }
+  admin-web:
+    build: { context: .., dockerfile: infrastructure/docker/admin-web.Dockerfile }
+    restart: unless-stopped
+    networks: [api_edge]
+    depends_on: { api: { condition: service_healthy } }
+  web-proxy:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    # certs-lan tạo bằng: sh infrastructure/scripts/create-lan-cert.sh (trước lần up đầu tiên).
+    volumes: [./nginx/server-lan.conf:/etc/nginx/nginx.conf:ro, ./certs-lan:/etc/nginx/certs-lan:ro]
+    ports:
+      - "${CUSTOMER_PUBLISH_PORT:-3000}:3000"
+      - "${CUSTOMER_HTTPS_PUBLISH_PORT:-3443}:3443"
+      - "${ADMIN_PUBLISH_PORT:-3001}:3001"
+    networks: [api_edge]
+    depends_on: [customer-web, admin-web, api]
+volumes: { mariadb_data: {name: bravoforest_server_mariadb_data}, redis_data: {name: bravoforest_server_redis_data} }
+# Cố định dải mạng Docker: dải tự cấp 172.17-172.31 trùng hotspot iPhone (172.20.10.x)
+# và làm container không trả lời được thiết bị trong mạng đó.
+networks:
+  api_edge:
+    ipam: { config: [{ subnet: 10.231.1.0/24 }] }
+  private_data:
+    internal: true
+    ipam: { config: [{ subnet: 10.231.2.0/24 }] }

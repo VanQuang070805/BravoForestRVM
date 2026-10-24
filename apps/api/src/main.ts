@@ -26,8 +26,11 @@ async function bootstrap() {
         || url.hostname === '127.0.0.1'
         || /^10\./.test(url.hostname)
         || /^192\.168\./.test(url.hostname)
-        || /^172\.(1[6-9]|2\d|3[01])\./.test(url.hostname);
-      return url.protocol === 'http:' && privateHost && ['3000', '3001', '3002'].includes(url.port);
+        || /^172\.(1[6-9]|2\d|3[01])\./.test(url.hostname)
+        || url.hostname.endsWith('.local');
+      // 3443 là cổng HTTPS tự ký của trang khách hàng (camera điện thoại cần https).
+      return (url.protocol === 'http:' && privateHost && ['3000', '3001', '3002'].includes(url.port))
+        || (url.protocol === 'https:' && privateHost && url.port === '3443');
     } catch {
       return false;
     }

@@ -1,0 +1,2 @@
+# Shell script chạy trong container/Pi: luôn giữ LF kể cả khi clone trên Windows.
+*.sh text eol=lf
