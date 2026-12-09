@@ -101,7 +101,10 @@ export class AuthService {
     const from = process.env.SMTP_FROM;
     const port = Number(process.env.SMTP_PORT ?? 587);
     const username = process.env.SMTP_USER;
-    const password = process.env.SMTP_PASSWORD;
+    const configuredPassword = process.env.SMTP_PASSWORD;
+    // Google displays app passwords in four groups. Nodemailer needs the same
+    // password without whitespace when the value is pasted into an env file.
+    const password = host === 'smtp.gmail.com' ? configuredPassword?.replace(/\s/g, '') : configuredPassword;
     if (!host && !from && !username && !password && process.env.NODE_ENV === 'development' && process.env.DEV_OTP_LOGGING === 'true') {
       this.logger.warn(`Development OTP for ${email} (${purpose}): ${code}`);
       return;

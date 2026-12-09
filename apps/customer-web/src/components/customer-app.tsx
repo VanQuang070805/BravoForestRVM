@@ -7,7 +7,7 @@ import Image from 'next/image';
 import { usePathname, useRouter } from 'next/navigation';
 import { MotionConfig, motion, AnimatePresence } from 'motion/react';
 import QRCodeGenerator from 'qrcode';
-import { apiGet, apiPatch, apiPost, clearAccessToken, markSignedOut, setAccessToken, ApiError } from '../lib/api';
+import { apiGet, apiPatch, apiPost, clearAccessToken, createIdempotencyKey, markSignedOut, setAccessToken, ApiError } from '../lib/api';
 import { useApi, rowsFrom } from '../lib/use-api';
 import Stepper, { Step } from './react-bits/Stepper';
 import GlideSelect from './react-bits/GlideSelect';
@@ -27,6 +27,7 @@ const PixelCard = dynamic(() => import('./react-bits/PixelCard'));
 const RvmMap = dynamic(() => import('./rvm-map').then((module) => module.RvmMap), { ssr: false });
 const CustomerQrScanner = dynamic(() => import('./CustomerQrScanner').then((module) => module.CustomerQrScanner), { ssr: false });
 const CustomerCashoutPanel = dynamic(() => import('./CustomerCashoutPanel').then((module) => module.CustomerCashoutPanel));
+const CustomerTrainingPointsPanel = dynamic(() => import('./CustomerTrainingPointsPanel').then((module) => module.CustomerTrainingPointsPanel));
 const PENDING_RVM_SESSION_KEY = 'bravoforest-pending-rvm-session';
 import {
   ArrowRight,
@@ -2292,6 +2293,8 @@ function Wallet() {
           </div>
         </div>
 
+        <CustomerTrainingPointsPanel pointsBalance={pointsBalance} onSubmitted={() => { me.refresh(); tx.refresh(); }} />
+
         <CustomerCashoutPanel pointsBalance={pointsBalance} onSubmitted={() => { me.refresh(); tx.refresh(); }} />
 
         {/* Row 2: Hành Trình Của Bạn (Transaction Table) */}
@@ -2562,7 +2565,7 @@ function Rewards() {
   const redemptionKey = useRef('');
 
   const chooseReward = (item: RewardItem) => {
-    redemptionKey.current = crypto.randomUUID();
+    redemptionKey.current = createIdempotencyKey();
     setRedeemError('');
     setSelectedReward(item);
   };
@@ -2586,7 +2589,7 @@ function Rewards() {
         linkId
       });
       if (redemption.status === 'FAILED' || redemption.status === 'CANCELLED') {
-        redemptionKey.current = crypto.randomUUID();
+        redemptionKey.current = createIdempotencyKey();
         throw new Error('Lần đổi trước đã được hoàn điểm. Vui lòng xác nhận lại.');
       }
       setSuccessMsg('Yêu cầu đổi quà đã được ghi nhận. Điểm và voucher được đồng bộ trong tài khoản.');

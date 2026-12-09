@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState, type FormEvent } from 'react';
 import { ArrowRight, Banknote, Check, Clock3, ShieldCheck } from 'lucide-react';
-import { apiPost } from '../lib/api';
+import { apiPost, createIdempotencyKey } from '../lib/api';
 import { rowsFrom, useApi } from '../lib/use-api';
 
 type Policy = {
@@ -70,7 +70,7 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
       await apiPost('/cashouts', {
         points: numericPoints,
         policyVersion: policy.version,
-        idempotencyKey: idempotencyKeyRef.current ?? (idempotencyKeyRef.current = crypto.randomUUID()),
+        idempotencyKey: idempotencyKeyRef.current ?? (idempotencyKeyRef.current = createIdempotencyKey()),
         bankName: form.get('bankName'),
         accountHolderName: form.get('accountHolderName'),
         accountNumber: form.get('accountNumber'),

@@ -31,6 +31,8 @@ export function CustomerQrScanner({ isOpen, onClose, user, onSuccess }: Customer
 
   const [hasCamera, setHasCamera] = useState(true);
   const [cameraError, setCameraError] = useState('');
+  const [cameraRequested, setCameraRequested] = useState(false);
+  const [secureContext, setSecureContext] = useState(false);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
   const [scanning, setScanning] = useState(false);
   const [detectedToken, setDetectedToken] = useState<string | null>(null);
@@ -39,6 +41,14 @@ export function CustomerQrScanner({ isOpen, onClose, user, onSuccess }: Customer
   const [claimSuccess, setClaimSuccess] = useState<string | null>(null);
   const [claimError, setClaimError] = useState('');
   const [scanAttempt, setScanAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!isOpen) setCameraRequested(false);
+  }, [isOpen]);
+
+  useEffect(() => {
+    setSecureContext(window.isSecureContext);
+  }, []);
 
   // Extract the QR token from supported QR payloads.
   const parseQrPayload = (raw: string): string => {
@@ -121,7 +131,7 @@ export function CustomerQrScanner({ isOpen, onClose, user, onSuccess }: Customer
 
   // Handle camera stream
   useEffect(() => {
-    if (!isOpen || !user) {
+    if (!isOpen || !user || !cameraRequested) {
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((track) => track.stop());
         streamRef.current = null;
@@ -139,9 +149,15 @@ export function CustomerQrScanner({ isOpen, onClose, user, onSuccess }: Customer
       setClaimSuccess(null);
       setDetectedToken(null);
 
+      if (!window.isSecureContext) {
+        setHasCamera(false);
+        setCameraError('Camera chỉ hoạt động trên HTTPS. Hãy mở phiên bản HTTPS của BravoForest.');
+        return;
+      }
+
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         setHasCamera(false);
-        setCameraError('Trình duyệt chưa hỗ trợ quyền máy ảnh trực tiếp.');
+        setCameraError('Trình duyệt không cung cấp camera. Trên iPhone hãy dùng Safari và cho phép Camera cho trang này.');
         return;
       }
 
@@ -216,9 +232,14 @@ export function CustomerQrScanner({ isOpen, onClose, user, onSuccess }: Customer
         animFrame = requestAnimationFrame(scan);
       } catch (err: unknown) {
         if (!active) return;
+        const name = err instanceof DOMException ? err.name : '';
         const msg = err instanceof Error ? err.message : '';
-        if (msg.includes('NotAllowedError') || msg.includes('Permission')) {
+        if (name === 'NotAllowedError' || name === 'SecurityError' || msg.includes('NotAllowedError') || msg.includes('Permission')) {
           setCameraError('Ứng dụng chưa được cấp quyền truy cập Camera. Vui lòng cho phép quyền trên trình duyệt.');
+        } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
+          setCameraError('Không tìm thấy camera phù hợp trên thiết bị.');
+        } else if (name === 'NotReadableError' || name === 'AbortError') {
+          setCameraError('Camera đang được ứng dụng khác sử dụng. Hãy đóng ứng dụng đó rồi thử lại.');
         } else {
           setCameraError('Không thể khởi động camera trên thiết bị.');
         }
@@ -236,7 +257,7 @@ export function CustomerQrScanner({ isOpen, onClose, user, onSuccess }: Customer
       }
       setScanning(false);
     };
-  }, [isOpen, facingMode, user, scanAttempt]);
+  }, [isOpen, facingMode, user, scanAttempt, cameraRequested]);
 
   const toggleFacingMode = () => {
     setFacingMode((prev) => (prev === 'environment' ? 'user' : 'environment'));
@@ -246,8 +267,11 @@ export function CustomerQrScanner({ isOpen, onClose, user, onSuccess }: Customer
     setDetectedToken(null);
     setClaimError('');
     setClaimSuccess(null);
+    setCameraRequested(true);
     setScanAttempt((attempt) => attempt + 1);
   };
+
+  const secureScannerUrl = 'https://raspberrypi.local:3443/machines';
 
   if (!isOpen) return null;
 
@@ -699,6 +723,37 @@ export function CustomerQrScanner({ isOpen, onClose, user, onSuccess }: Customer
                 {cameraError}
               </div>
             )}
+
+            {!secureContext ? (
+              <a
+                href={secureScannerUrl}
+                className="rvm-btn-primary"
+                style={{ width: '100%', height: 44, fontSize: 13, marginTop: 12, textDecoration: 'none' }}
+              >
+                <span>Mở bản HTTPS để bật camera</span>
+                <ArrowRight size={15} />
+              </a>
+            ) : !cameraRequested ? (
+              <button
+                type="button"
+                onClick={() => { setHasCamera(true); setCameraRequested(true); }}
+                className="rvm-btn-primary"
+                style={{ width: '100%', height: 44, fontSize: 13, marginTop: 12 }}
+              >
+                <span>Bật camera quét QR</span>
+                <Scan size={15} />
+              </button>
+            ) : cameraError ? (
+              <button
+                type="button"
+                onClick={() => { setHasCamera(true); setScanAttempt((attempt) => attempt + 1); }}
+                className="rvm-btn-secondary"
+                style={{ width: '100%', height: 42, fontSize: 13, marginTop: 12 }}
+              >
+                <span>Thử lại camera</span>
+                <RefreshCw size={15} />
+              </button>
+            ) : null}
           </div>
         )}
       </div>

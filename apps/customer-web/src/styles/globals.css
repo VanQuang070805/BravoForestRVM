@@ -6685,7 +6685,7 @@ body,
 .cashout-status { display: inline-flex; max-width: 145px; padding: 4px 8px; border: 1px solid #e3e9e3; border-radius: 999px; background: #f6f8f5; color: #53665a; font-size: 9px; font-weight: 700; text-align: center; }
 .cashout-status.pending_review { border-color: #f0e2c3; background: #fff9eb; color: #876513; }
 .cashout-status.approved { border-color: #d2e2f0; background: #f2f8fc; color: #356e91; }
-.cashout-status.paid { border-color: #cfe4d1; background: #f0f8ef; color: #28623d; }
+.cashout-status.paid, .cashout-status.completed { border-color: #cfe4d1; background: #f0f8ef; color: #28623d; }
 .cashout-status.rejected, .cashout-status.failed { border-color: #efd5d0; background: #fff5f3; color: #9f493e; }
 .cashout-empty { display: grid; justify-items: center; gap: 7px; padding: 35px 14px; color: #64786a; text-align: center; font-size: 11px; }
 .cashout-empty strong { color: #345744; font-size: 12px; }

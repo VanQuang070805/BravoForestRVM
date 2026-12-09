@@ -7,6 +7,7 @@ import { Field, Metric, PageTitle } from '@bravoforest/ui';
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost, clearAccessToken, markSignedOut, setAccessToken, getCachedAdminUser, setCachedAdminUser } from '../lib/api';
 import { rowsFrom, useApi } from '../lib/use-api';
 import { AdminCashoutsPage } from './AdminCashoutsPage';
+import { AdminTrainingPointsPage } from './AdminTrainingPointsPage';
 import {
   BranchedMenu,
   SwipeRow,
@@ -126,6 +127,7 @@ const navGroups = [
       { name: 'Đối tác', path: 'partners', icon: <IconPartner /> },
       { name: 'Lượt đổi quà', path: 'redemptions', icon: <IconRedemption /> },
       { name: 'Đổi điểm thành tiền', path: 'cashouts', icon: <IconRedemption /> },
+      { name: 'Đổi điểm chuyên cần', path: 'training-points', icon: <IconRedemption /> },
     ]
   }
 ] as const;
@@ -139,7 +141,8 @@ const titles: Record<string, string> = {
   vouchers: 'Quản lý Voucher & Quà tặng',
   partners: 'Đối tác doanh nghiệp',
   redemptions: 'Lịch sử đổi quà',
-  cashouts: 'Đổi điểm thành tiền'
+  cashouts: 'Đổi điểm thành tiền',
+  'training-points': 'Đổi điểm chuyên cần'
 };
 
 const val = (o: Row | undefined | null, ...keys: string[]) => {
@@ -1305,6 +1308,7 @@ export function AdminPage({ route }: { route: string }) {
   if (route === 'login') return <Login />;
   if (route === 'dashboard') return <Dashboard />;
   if (route === 'cashouts') return <AdminCashoutsPage />;
+  if (route === 'training-points') return <AdminTrainingPointsPage />;
   if (['users', 'machines', 'locations', 'sessions', 'vouchers', 'partners', 'redemptions'].includes(route)) {
     return <DataPage route={route} />;
   }
