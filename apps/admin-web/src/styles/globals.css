@@ -167,6 +167,15 @@ body { background: var(--admin-bg); color: var(--admin-text); }
 .admin-pagination button:disabled { cursor: not-allowed; opacity: .45; }
 
 .admin-cashout-page { display: grid; gap: 22px; }
+.admin-source-link { display: grid; gap: 14px; }
+.admin-source-link p { margin: 0; color: #607366; font-size: 12px; }
+.admin-source-topup { display: flex; align-items: end; gap: 12px; margin-top: 18px; }
+.admin-source-topup label { display: grid; gap: 6px; flex: 1; color: #5e6e63; font-size: 11px; font-weight: 650; }
+.admin-source-topup input { min-height: 40px; padding: 0 11px; border: 1px solid #e0e8e1; border-radius: 8px; }
+.admin-source-ledger { margin-top: 20px; border-top: 1px solid #e7eee8; padding-top: 14px; }
+.admin-source-ledger h3 { margin: 0 0 10px; font-size: 13px; }
+.admin-source-ledger > div { display: flex; justify-content: space-between; gap: 15px; padding: 9px 0; border-bottom: 1px solid #edf1ed; font-size: 11px; }
+.admin-source-ledger > div strong { white-space: nowrap; }
 .admin-cashout-notice { padding: 11px 14px; border: 1px solid; border-radius: 9px; font-size: 12px; line-height: 1.5; }
 .admin-cashout-notice.success { border-color: #cfe4d1; background: #f1f8f0; color: #28623d; }
 .admin-cashout-notice.error, .admin-cashout-error { border-color: #efd5d0; background: #fff6f4; color: #9f493e; }

@@ -1,11 +1,14 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { compare } from 'bcrypt';
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { compare, hash } from 'bcrypt';
+import { createHash, createHmac, randomInt, randomUUID, timingSafeEqual } from 'crypto';
+import nodemailer from 'nodemailer';
 import { DataSource, EntityManager } from 'typeorm';
 import { SecretBox } from '../../common/security';
 import { pageOptions, pagedQuery } from '../../common/pagination';
-import { SubmitCashoutDto, UpdateCashoutPolicyDto } from './cashouts.dto';
+import { AdminPayoutSourceDto, AdminSourceTopupDto, AuthorizeMockBankDto, BankFlowDto, CashoutOtpRequestDto, LinkMockBankDto, RecipientOtpRequestDto, SetFamilyDigitalOtpDto, SubmitCashoutDto, UpdateCashoutPolicyDto, VerifyFamilyOtpDto, VerifyRecipientOtpDto } from './cashouts.dto';
 
 const statuses = ['PENDING_REVIEW', 'APPROVED', 'PAID', 'REJECTED', 'FAILED'];
+const recipientBanks = new Set(['Vietcombank', 'BIDV', 'VietinBank', 'Techcombank', 'MB Bank', 'ACB', 'Family Bank']);
 const MAX_SAFE_VND = BigInt(Number.MAX_SAFE_INTEGER);
 
 type Policy = {
@@ -21,6 +24,385 @@ type Policy = {
 @Injectable()
 export class CashoutsService {
   constructor(private readonly db: DataSource) {}
+
+  private emailOtpHash(challengeId: string, code: string) {
+    return createHmac('sha256', process.env.JWT_ACCESS_SECRET!).update(`cashout-email:${challengeId}:${code}`).digest('hex');
+  }
+
+  private async sendPayoutEmail(email: string, code: string, purpose: 'RECIPIENT' | 'CASHOUT') {
+    const host = process.env.SMTP_HOST;
+    const from = process.env.SMTP_FROM;
+    const port = Number(process.env.SMTP_PORT ?? 587);
+    const username = process.env.SMTP_USER;
+    const configuredPassword = process.env.SMTP_PASSWORD;
+    const password = host === 'smtp.gmail.com' ? configuredPassword?.replace(/\s/g, '') : configuredPassword;
+    if (!host || !from || !Number.isInteger(port) || port < 1 || port > 65535 || Boolean(username) !== Boolean(password)) {
+      throw new ServiceUnavailableException('Dịch vụ gửi email chưa được cấu hình.');
+    }
+    const transport = nodemailer.createTransport({ host, port,
+      secure: process.env.SMTP_SECURE === 'true' || port === 465,
+      ...(username && password ? { auth: { user: username, pass: password } } : {}),
+      connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 10_000 });
+    try {
+      await transport.sendMail({ from, to: email,
+        subject: purpose === 'RECIPIENT' ? 'Xác nhận tài khoản nhận tiền BravoForest' : 'Xác nhận đổi điểm BravoForest',
+        text: `Mã xác nhận BravoForest của bạn là ${code}. Mã có hiệu lực trong 10 phút. Nếu bạn không yêu cầu, hãy bỏ qua email này.` });
+    } catch {
+      throw new ServiceUnavailableException('Không gửi được email xác nhận. Vui lòng thử lại sau.');
+    } finally { transport.close(); }
+  }
+
+  private async issueEmailChallenge(userId: string, purpose: 'RECIPIENT' | 'CASHOUT', payload: object) {
+    const [user] = await this.db.query('SELECT email FROM users WHERE user_id=?', [userId]);
+    if (!user?.email) throw new BadRequestException('Tài khoản chưa có email đăng ký.');
+    const [recent] = await this.db.query(
+      'SELECT challenge_id FROM cashout_email_challenges WHERE user_id=? AND purpose=? AND created_at>DATE_SUB(NOW(),INTERVAL 60 SECOND) LIMIT 1',
+      [userId, purpose]);
+    if (recent) throw new HttpException('Vui lòng đợi 60 giây trước khi gửi mã mới.', HttpStatus.TOO_MANY_REQUESTS);
+    const challengeId = randomUUID();
+    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    await this.db.query(
+      `INSERT INTO cashout_email_challenges(challenge_id,user_id,purpose,code_hash,payload_cipher,expires_at)
+       VALUES(?,?,?,?,?,DATE_ADD(NOW(),INTERVAL 10 MINUTE))`,
+      [challengeId, userId, purpose, this.emailOtpHash(challengeId, code), new SecretBox().encrypt(JSON.stringify(payload))]);
+    try { await this.sendPayoutEmail(user.email, code, purpose); }
+    catch (error) { await this.db.query('DELETE FROM cashout_email_challenges WHERE challenge_id=?', [challengeId]); throw error; }
+    const at = String(user.email).lastIndexOf('@');
+    return { challengeId, expiresInSeconds: 600,
+      emailHint: at > 0 ? `${String(user.email)[0]}***${String(user.email).slice(at)}` : 'email đã đăng ký' };
+  }
+
+  private async checkEmailChallenge(manager: EntityManager, userId: string, purpose: 'RECIPIENT' | 'CASHOUT',
+    challengeId: string, code: string, consume: boolean) {
+    const [challenge] = await manager.query(
+      `SELECT code_hash,payload_cipher,attempts,used_at,expires_at FROM cashout_email_challenges
+       WHERE challenge_id=? AND user_id=? AND purpose=? FOR UPDATE`, [challengeId, userId, purpose]);
+    if (!challenge || challenge.used_at || new Date(challenge.expires_at) <= new Date() || Number(challenge.attempts) >= 5) return null;
+    const expected = Buffer.from(challenge.code_hash, 'hex');
+    const actual = Buffer.from(this.emailOtpHash(challengeId, code), 'hex');
+    if (!timingSafeEqual(expected, actual)) {
+      await manager.query('UPDATE cashout_email_challenges SET attempts=attempts+1 WHERE challenge_id=?', [challengeId]);
+      return null;
+    }
+    if (consume) await manager.query('UPDATE cashout_email_challenges SET used_at=NOW() WHERE challenge_id=?', [challengeId]);
+    return JSON.parse(new SecretBox().decrypt(challenge.payload_cipher));
+  }
+
+  async sendRecipientOtp(userId: string, dto: RecipientOtpRequestDto) {
+    if (!recipientBanks.has(dto.bankName.trim()) || !dto.accountHolderName.trim()) {
+      throw new BadRequestException('Thông tin ngân hàng nhận tiền chưa hợp lệ.');
+    }
+    if (dto.bankName.trim() === 'Family Bank') {
+      const [identity] = await this.db.query(
+        `SELECT bank_identity_id,account_holder_name FROM mock_bank_identities
+         WHERE bank_name='Family Bank' AND account_number=?`, [dto.accountNumber.trim()]);
+      if (!identity || String(identity.account_holder_name).trim().toUpperCase() !== dto.accountHolderName.trim().toUpperCase()) {
+        throw new BadRequestException('Số tài khoản hoặc tên chủ tài khoản Family Bank không đúng.');
+      }
+      const [source] = await this.db.query('SELECT source_account_id FROM admin_payout_source WHERE bank_identity_id=?', [identity.bank_identity_id]);
+      if (source) throw new BadRequestException('Tài khoản nguồn của admin không thể dùng làm tài khoản nhận tiền.');
+    }
+    return this.issueEmailChallenge(userId, 'RECIPIENT', {
+      bankName: dto.bankName.trim(), accountNumber: dto.accountNumber.trim(), accountHolderName: dto.accountHolderName.trim() });
+  }
+
+  async verifyRecipientOtp(userId: string, dto: VerifyRecipientOtpDto) {
+    const result = await this.db.transaction(async (manager) => {
+      const payload = await this.checkEmailChallenge(manager, userId, 'RECIPIENT', dto.challengeId, dto.emailOtp, true);
+      if (!payload) return false;
+      const [user] = await manager.query('SELECT user_id FROM users WHERE user_id=? FOR UPDATE', [userId]);
+      if (!user) return false;
+      const [current] = await manager.query('SELECT bank_account_id,bank_name,recipient_cipher FROM mock_bank_accounts WHERE user_id=? AND active=1 FOR UPDATE', [userId]);
+      const recipient = { accountHolderName: payload.accountHolderName, accountNumber: payload.accountNumber };
+      if (!payload.bankName || !/^\d{6,34}$/.test(payload.accountNumber) || !payload.accountHolderName) return false;
+      let bankIdentityId: number | null = null;
+      if (payload.bankName === 'Family Bank') {
+        const [identity] = await manager.query(
+          `SELECT bank_identity_id,account_holder_name FROM mock_bank_identities
+           WHERE bank_name='Family Bank' AND account_number=? FOR UPDATE`, [recipient.accountNumber]);
+        if (!identity || String(identity.account_holder_name).trim().toUpperCase() !== recipient.accountHolderName.trim().toUpperCase()) {
+          throw new BadRequestException('Số tài khoản hoặc tên chủ tài khoản Family Bank không đúng.');
+        }
+        const [source] = await manager.query('SELECT source_account_id FROM admin_payout_source WHERE bank_identity_id=?', [identity.bank_identity_id]);
+        if (source) throw new BadRequestException('Tài khoản nguồn của admin không thể dùng làm tài khoản nhận tiền.');
+        bankIdentityId = Number(identity.bank_identity_id);
+        const [otherLink] = await manager.query('SELECT user_id FROM mock_bank_accounts WHERE bank_identity_id=? FOR UPDATE', [bankIdentityId]);
+        if (otherLink && String(otherLink.user_id) !== userId) throw new ConflictException('Tài khoản Family Bank đã liên kết với khách hàng khác.');
+      }
+      if (current) {
+        const previous = JSON.parse(new SecretBox().decrypt(current.recipient_cipher));
+        if (current.bank_name === payload.bankName && previous.accountNumber === recipient.accountNumber &&
+          previous.accountHolderName === recipient.accountHolderName) return true;
+        await manager.query('UPDATE mock_bank_accounts SET active=0 WHERE bank_account_id=?', [current.bank_account_id]);
+      }
+      const [previousLink] = bankIdentityId ? await manager.query(
+        'SELECT bank_account_id FROM mock_bank_accounts WHERE user_id=? AND bank_identity_id=? FOR UPDATE', [userId, bankIdentityId]) : [];
+      if (previousLink) {
+        await manager.query('UPDATE mock_bank_accounts SET active=1,verification_method=\'EMAIL\' WHERE bank_account_id=?', [previousLink.bank_account_id]);
+      } else {
+        await manager.query(
+          `INSERT INTO mock_bank_accounts(user_id,active,bank_identity_id,verification_method,bank_name,recipient_cipher,account_last4)
+           VALUES(?,1,?,'EMAIL',?,?,?)`, [userId, bankIdentityId, payload.bankName,
+            new SecretBox().encrypt(JSON.stringify(recipient)), recipient.accountNumber.slice(-4)]);
+      }
+      await this.audit(manager, userId, 'VERIFY_PAYOUT_RECIPIENT', 'MOCK_BANK_ACCOUNT', userId, { bankName: payload.bankName, accountLast4: recipient.accountNumber.slice(-4) });
+      return true;
+    });
+    if (!result) throw new BadRequestException('Mã email không đúng, đã hết hạn hoặc vượt số lần thử.');
+    return this.mockBankAccount(userId);
+  }
+
+  async sendCashoutOtp(userId: string, dto: CashoutOtpRequestDto) {
+    await this.confirmPassword(userId, dto.currentPassword);
+    const [account] = await this.db.query('SELECT bank_account_id,verification_method FROM mock_bank_accounts WHERE bank_account_id=? AND user_id=? AND active=1',
+      [dto.bankAccountId, userId]);
+    if (!account || account.verification_method !== 'EMAIL') throw new BadRequestException('Tài khoản nhận tiền chưa được xác thực bằng email.');
+    const policy = await this.policyRow();
+    if (!policy || Number(policy.enabled) !== 1 || Number(policy.version) !== dto.policyVersion) {
+      throw new ConflictException('Chính sách đổi điểm đã thay đổi. Vui lòng tải lại trang.');
+    }
+    return this.issueEmailChallenge(userId, 'CASHOUT', { bankAccountId: dto.bankAccountId,
+      points: dto.points, policyVersion: dto.policyVersion, idempotencyKey: dto.idempotencyKey });
+  }
+
+  private async confirmPassword(userId: string, password: string) {
+    const [user] = await this.db.query('SELECT password_hash FROM users WHERE user_id=?', [userId]);
+    if (!user || !(await compare(password, user.password_hash))) {
+      throw new BadRequestException('Mật khẩu hiện tại không chính xác.');
+    }
+  }
+
+  private async bankIdentity(dto: AuthorizeMockBankDto) {
+    const [identity] = await this.db.query(
+      `SELECT bank_identity_id,login,password_hash,digital_otp_hash,bank_name,account_holder_name,account_number
+       FROM mock_bank_identities WHERE login=?`, [dto.login.trim().toLowerCase()],
+    );
+    if (!identity || !(await compare(dto.password, identity.password_hash))) {
+      throw new BadRequestException('Thông tin đăng nhập ngân hàng không chính xác.');
+    }
+    return identity;
+  }
+
+  async createBankFlow(userId: string, dto: BankFlowDto) {
+    if (dto.purpose === 'TRANSFER') {
+      if (!dto.points || !dto.policyVersion || !dto.idempotencyKey || !dto.currentPassword) throw new BadRequestException('Thiếu thông tin lần đổi điểm.');
+      await this.confirmPassword(userId, dto.currentPassword);
+      const [account] = await this.db.query(
+        `SELECT a.bank_account_id FROM mock_bank_accounts a JOIN mock_bank_identities i
+         ON i.bank_identity_id=a.bank_identity_id WHERE a.bank_account_id=? AND a.user_id=? AND i.bank_name='Family Bank'`,
+        [dto.bankAccountId ?? 0, userId],
+      );
+      if (!account) throw new BadRequestException('Tài khoản Family Bank chưa liên kết.');
+    }
+    const payload = Buffer.from(JSON.stringify({ userId, purpose: dto.purpose,
+      bankAccountId: dto.purpose === 'TRANSFER' ? dto.bankAccountId : null,
+      points: dto.purpose === 'TRANSFER' ? dto.points : null,
+      policyVersion: dto.purpose === 'TRANSFER' ? dto.policyVersion : null,
+      idempotencyKey: dto.purpose === 'TRANSFER' ? dto.idempotencyKey : null,
+      expires: Date.now() + 15 * 60_000, nonce: randomUUID() })).toString('base64url');
+    const signature = createHmac('sha256', process.env.JWT_ACCESS_SECRET!).update(payload).digest('base64url');
+    return { flowToken: `${payload}.${signature}` };
+  }
+
+  private verifyBankFlow(token: string) {
+    const [payload, signature] = token.split('.');
+    if (!payload || !signature) throw new BadRequestException('Phiên xác thực ngân hàng không hợp lệ.');
+    const expected = createHmac('sha256', process.env.JWT_ACCESS_SECRET!).update(payload).digest();
+    const actual = Buffer.from(signature, 'base64url');
+    if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) throw new BadRequestException('Phiên xác thực ngân hàng không hợp lệ.');
+    let flow: { userId: string; purpose: 'LINK' | 'TRANSFER'; bankAccountId: number | null; points: number | null; policyVersion: number | null; idempotencyKey: string | null; expires: number };
+    try { flow = JSON.parse(Buffer.from(payload, 'base64url').toString()); }
+    catch { throw new BadRequestException('Phiên xác thực ngân hàng không hợp lệ.'); }
+    if (!['LINK', 'TRANSFER'].includes(flow.purpose) || !flow.userId || flow.expires < Date.now()) {
+      throw new BadRequestException('Phiên xác thực ngân hàng đã hết hạn.');
+    }
+    return flow;
+  }
+
+  async authorizeMockBank(dto: AuthorizeMockBankDto) {
+    const identity = await this.bankIdentity(dto);
+    if (identity.bank_name === 'Family Bank') throw new BadRequestException('Family Bank yêu cầu xác thực Digital OTP.');
+    return this.issueBankApproval(identity);
+  }
+
+  async startFamilyBankLogin(dto: AuthorizeMockBankDto) {
+    const identity = await this.bankIdentity(dto);
+    if (identity.bank_name !== 'Family Bank') throw new BadRequestException('Tài khoản không thuộc Family Bank.');
+    if (!dto.flowToken) return { directLogin: true, ...(await this.bankOverview(identity)) };
+    if (!identity.digital_otp_hash) throw new BadRequestException('Bạn cần đăng nhập Family Bank trực tiếp để đặt mã Digital OTP trước.');
+    const flow = this.verifyBankFlow(dto.flowToken);
+    if (flow.purpose === 'TRANSFER') {
+      const [linked] = await this.db.query(
+        `SELECT bank_account_id FROM mock_bank_accounts WHERE bank_account_id=? AND user_id=? AND bank_identity_id=?`,
+        [flow.bankAccountId, flow.userId, identity.bank_identity_id],
+      );
+      if (!linked) throw new BadRequestException('Tài khoản ngân hàng không khớp yêu cầu đổi điểm.');
+    }
+    const challengeId = randomUUID();
+    const codeHash = createHash('sha256').update(randomUUID()).digest('hex');
+    await this.db.query(
+      `INSERT INTO family_bank_otp_challenges(challenge_id,bank_identity_id,code_hash,purpose,user_id,bank_account_id,points,policy_version,expires_at)
+       VALUES(?,?,?,?,?,?,?,?,DATE_ADD(NOW(),INTERVAL 5 MINUTE))`,
+      [challengeId, identity.bank_identity_id, codeHash, flow.purpose, flow.userId, flow.bankAccountId, flow.points, flow.policyVersion],
+    );
+    return { challengeId, expiresInSeconds: 300, points: flow.points };
+  }
+
+  async verifyFamilyBankOtp(dto: VerifyFamilyOtpDto) {
+    const result = await this.db.transaction(async (manager) => {
+      const [challenge] = await manager.query(
+        `SELECT c.bank_identity_id,i.digital_otp_hash,c.purpose,c.user_id,c.bank_account_id,c.points,c.policy_version,c.attempts,c.expires_at,c.used_at
+         FROM family_bank_otp_challenges c JOIN mock_bank_identities i ON i.bank_identity_id=c.bank_identity_id
+         WHERE c.challenge_id=? FOR UPDATE`, [dto.challengeId],
+      );
+      if (!challenge || challenge.used_at || new Date(challenge.expires_at) <= new Date() || Number(challenge.attempts) >= 5) {
+        return { ok: false } as const;
+      }
+      if (!challenge.digital_otp_hash || !(await compare(dto.digitalOtp, challenge.digital_otp_hash))) {
+        await manager.query('UPDATE family_bank_otp_challenges SET attempts=attempts+1 WHERE challenge_id=?', [dto.challengeId]);
+        return { ok: false } as const;
+      }
+      await manager.query('UPDATE family_bank_otp_challenges SET used_at=NOW() WHERE challenge_id=?', [dto.challengeId]);
+      return { ok: true, identityId: challenge.bank_identity_id, purpose: challenge.purpose,
+        userId: String(challenge.user_id), bankAccountId: challenge.bank_account_id,
+        points: challenge.points, policyVersion: challenge.policy_version } as const;
+    });
+    if (!result.ok) throw new BadRequestException('Digital OTP không đúng, đã hết hạn hoặc vượt số lần thử.');
+    const [identity] = await this.db.query(
+      `SELECT bank_identity_id,bank_name,account_holder_name,account_number FROM mock_bank_identities
+       WHERE bank_identity_id=?`, [result.identityId],
+    );
+    return this.issueBankApproval(identity, result.purpose, result.userId, result.bankAccountId, result.points, result.policyVersion);
+  }
+
+  private async bankOverview(identity: any) {
+    const [source] = await this.db.query(
+      'SELECT balance_vnd FROM admin_payout_source WHERE bank_identity_id=?', [identity.bank_identity_id]);
+    const [linked] = await this.db.query(
+      'SELECT balance_vnd,bank_account_id FROM mock_bank_accounts WHERE bank_identity_id=?', [identity.bank_identity_id],
+    );
+    const transfers = source ? await this.db.query(
+      `SELECT transfer_reference,amount_vnd,created_at FROM admin_payout_ledger
+       WHERE cashout_id IS NOT NULL ORDER BY ledger_id DESC LIMIT 20`) : linked ? await this.db.query(
+      `SELECT transfer_reference,amount_vnd,created_at FROM mock_bank_transfers
+       WHERE bank_account_id=? ORDER BY transfer_id DESC LIMIT 20`, [linked.bank_account_id],
+    ) : [];
+    return { bankName: identity.bank_name, accountHolderName: identity.account_holder_name,
+      accountNumber: identity.account_number, balanceVnd: String(source?.balance_vnd ?? linked?.balance_vnd ?? 0),
+      digitalOtpConfigured: Boolean(identity.digital_otp_hash), transfers };
+  }
+
+  async setFamilyDigitalOtp(dto: SetFamilyDigitalOtpDto) {
+    const identity = await this.bankIdentity(dto);
+    if (identity.bank_name !== 'Family Bank') throw new BadRequestException('Tài khoản không thuộc Family Bank.');
+    await this.db.query('UPDATE mock_bank_identities SET digital_otp_hash=? WHERE bank_identity_id=?',
+      [await hash(dto.newDigitalOtp, 12), identity.bank_identity_id]);
+    return { digitalOtpConfigured: true };
+  }
+
+  private async issueBankApproval(identity: any, purpose: 'LINK' | 'TRANSFER' = 'LINK', userId: string | null = null,
+    bankAccountId: number | null = null, points: number | null = null, policyVersion: number | null = null) {
+    const approvalCode = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const codeHash = createHash('sha256').update(`${identity.bank_identity_id}:${approvalCode}`).digest('hex');
+    await this.db.transaction(async (manager) => {
+      await manager.query('UPDATE mock_bank_authorizations SET used_at=NOW() WHERE bank_identity_id=? AND used_at IS NULL', [identity.bank_identity_id]);
+      await manager.query(
+        `INSERT INTO mock_bank_authorizations(bank_identity_id,code_hash,purpose,user_id,bank_account_id,points,policy_version,expires_at)
+         VALUES(?,?,?,?,?,?,?,DATE_ADD(NOW(),INTERVAL 10 MINUTE))`,
+        [identity.bank_identity_id, codeHash, purpose, userId, bankAccountId, points, policyVersion],
+      );
+    });
+    return { ...(await this.bankOverview(identity)), approvalCode, purpose, expiresInSeconds: 600 };
+  }
+
+  async mockBankAccount(userId: string) {
+    const [account] = await this.db.query(
+      `SELECT bank_account_id,bank_name,recipient_cipher,account_last4,balance_vnd,bank_identity_id,verification_method
+       FROM mock_bank_accounts WHERE user_id=? AND active=1`, [userId],
+    );
+    let accountHolderName: string | undefined;
+    let accountNumber: string | undefined;
+    if (account) {
+      try {
+        const recipient = JSON.parse(new SecretBox().decrypt(account.recipient_cipher));
+        accountHolderName = recipient.accountHolderName;
+        accountNumber = recipient.accountNumber;
+      }
+      catch { throw new ConflictException('Không thể giải mã thông tin tài khoản giả lập.'); }
+    }
+    return account ? {
+      linked: true,
+      bankAccountId: Number(account.bank_account_id), bankName: account.bank_name,
+      accountHolderName, accountNumber, accountLast4: account.account_last4,
+      verificationMethod: account.verification_method,
+      balanceVnd: String(account.balance_vnd),
+    } : { linked: false };
+  }
+
+  mockBankTransfers(userId: string) {
+    return this.db.query(
+      `SELECT t.transfer_reference,t.cashout_id,t.amount_vnd,t.created_at
+       FROM mock_bank_transfers t JOIN mock_bank_accounts a ON a.bank_account_id=t.bank_account_id
+       WHERE a.user_id=? ORDER BY t.created_at DESC,t.transfer_id DESC LIMIT 50`, [userId],
+    );
+  }
+
+  async linkMockBank(userId: string, dto: LinkMockBankDto) {
+    await this.confirmPassword(userId, dto.currentPassword);
+    const accountNumber = dto.accountNumber.trim();
+    if (!/^\d{6,34}$/.test(accountNumber)) throw new BadRequestException('Số tài khoản chưa hợp lệ.');
+    await this.db.transaction(async (manager) => {
+      const [identity] = await manager.query(
+        'SELECT bank_identity_id,bank_name,account_holder_name FROM mock_bank_identities WHERE account_number=? FOR UPDATE',
+        [accountNumber],
+      );
+      if (!identity) throw new BadRequestException('Ngân hàng giả lập không tìm thấy tài khoản.');
+      if (identity.bank_name === 'Family Bank') throw new BadRequestException('Hãy liên kết Family Bank bằng số tài khoản, tên chủ tài khoản và OTP email.');
+      const [authorization] = await manager.query(
+        `SELECT authorization_id,code_hash FROM mock_bank_authorizations
+         WHERE bank_identity_id=? AND purpose='LINK' AND (user_id=? OR user_id IS NULL)
+           AND used_at IS NULL AND expires_at>NOW()
+         ORDER BY authorization_id DESC LIMIT 1 FOR UPDATE`, [identity.bank_identity_id, userId],
+      );
+      const candidate = createHash('sha256').update(`${identity.bank_identity_id}:${dto.approvalCode}`).digest();
+      if (!authorization || !timingSafeEqual(candidate, Buffer.from(authorization.code_hash, 'hex'))) {
+        throw new BadRequestException('Mã xác nhận ngân hàng không đúng hoặc đã hết hạn.');
+      }
+      const [otherLink] = await manager.query(
+        'SELECT user_id FROM mock_bank_accounts WHERE bank_identity_id=? FOR UPDATE', [identity.bank_identity_id],
+      );
+      if (otherLink && String(otherLink.user_id) !== userId) throw new ConflictException('Tài khoản ngân hàng đã liên kết với khách hàng khác.');
+      const [existing] = await manager.query(
+        'SELECT bank_account_id,balance_vnd,recipient_cipher FROM mock_bank_accounts WHERE user_id=? AND active=1 FOR UPDATE', [userId],
+      );
+      if (existing && Number(existing.balance_vnd) > 0) {
+        let previousAccountNumber: string | undefined;
+        try { previousAccountNumber = JSON.parse(new SecretBox().decrypt(existing.recipient_cipher)).accountNumber; }
+        catch { throw new ConflictException('Không thể xác minh tài khoản đã liên kết.'); }
+        if (previousAccountNumber !== accountNumber) {
+          throw new ConflictException('Tài khoản giả lập đã có số dư; không thể thay đổi nơi nhận tiền.');
+        }
+      }
+      if (existing) {
+        await manager.query(
+          `UPDATE mock_bank_accounts SET bank_identity_id=?,bank_name=?,recipient_cipher=?,account_last4=?
+           WHERE bank_account_id=?`, [identity.bank_identity_id, identity.bank_name,
+            new SecretBox().encrypt(JSON.stringify({ accountHolderName: identity.account_holder_name, accountNumber })),
+            accountNumber.slice(-4), existing.bank_account_id],
+        );
+      } else {
+        await manager.query(
+          `INSERT INTO mock_bank_accounts(user_id,bank_identity_id,bank_name,recipient_cipher,account_last4)
+           VALUES(?,?,?,?,?)`, [userId, identity.bank_identity_id, identity.bank_name,
+            new SecretBox().encrypt(JSON.stringify({ accountHolderName: identity.account_holder_name, accountNumber })),
+            accountNumber.slice(-4)],
+        );
+      }
+      await manager.query('UPDATE mock_bank_authorizations SET used_at=NOW() WHERE authorization_id=?', [authorization.authorization_id]);
+      await this.audit(manager, userId, 'LINK_MOCK_BANK', 'MOCK_BANK_ACCOUNT', existing?.bank_account_id ?? userId);
+    });
+    return this.mockBankAccount(userId);
+  }
 
   private async policyRow(manager?: EntityManager, lock = false): Promise<Policy | undefined> {
     const [row] = await (manager ?? this.db).query(
@@ -112,28 +494,47 @@ export class CashoutsService {
   }
 
   async submit(userId: string, dto: SubmitCashoutDto) {
-    const [user] = await this.db.query('SELECT password_hash FROM users WHERE user_id=?', [userId]);
-    if (!user || !(await compare(dto.currentPassword, user.password_hash))) {
-      throw new BadRequestException('Mật khẩu hiện tại không chính xác.');
+    const [prior] = await this.db.query(
+      'SELECT cashout_id,user_id,bank_account_id,points,policy_version,amount_vnd,status FROM cashout_requests WHERE idempotency_key=?',
+      [dto.idempotencyKey]);
+    if (prior) {
+      if (String(prior.user_id) !== userId || Number(prior.points) !== dto.points ||
+        Number(prior.policy_version) !== dto.policyVersion ||
+        (prior.bank_account_id !== null && Number(prior.bank_account_id) !== dto.bankAccountId)) {
+        throw new ConflictException('Khóa giao dịch đã được sử dụng cho yêu cầu khác.');
+      }
+      return { cashoutId: String(prior.cashout_id), points: Number(prior.points), amountVnd: String(prior.amount_vnd),
+        status: prior.status, idempotent: true };
     }
-
-    const bankName = dto.bankName.trim();
-    const accountHolderName = dto.accountHolderName.trim().replace(/\s+/g, ' ').toLocaleUpperCase('vi-VN');
-    const accountNumber = dto.accountNumber.trim();
-    if (bankName.length < 2 || accountHolderName.length < 2 || !/^\d{6,34}$/.test(accountNumber)) {
-      throw new BadRequestException('Thông tin tài khoản ngân hàng chưa hợp lệ.');
+    if (dto.flowToken) {
+      const flow = this.verifyBankFlow(dto.flowToken);
+      if (flow.userId !== userId || flow.purpose !== 'TRANSFER' || Number(flow.bankAccountId) !== dto.bankAccountId ||
+        Number(flow.points) !== dto.points || Number(flow.policyVersion) !== dto.policyVersion || flow.idempotencyKey !== dto.idempotencyKey) {
+        throw new BadRequestException('Phiên xác thực ngân hàng không khớp yêu cầu đổi điểm.');
+      }
+    } else {
+      if (!dto.currentPassword) throw new BadRequestException('Vui lòng nhập mật khẩu hiện tại.');
+      await this.confirmPassword(userId, dto.currentPassword);
     }
-    const recipientCipher = new SecretBox().encrypt(JSON.stringify({ accountHolderName, accountNumber }));
+    if (dto.emailChallengeId && dto.emailOtp) {
+      const valid = await this.db.transaction((manager) =>
+        this.checkEmailChallenge(manager, userId, 'CASHOUT', dto.emailChallengeId!, dto.emailOtp!, false));
+      if (!valid) throw new BadRequestException('Mã email không đúng, đã hết hạn hoặc vượt số lần thử.');
+    }
 
     try {
       return await this.db.transaction(async (manager) => {
       const [existing] = await manager.query(
-        `SELECT cashout_id,user_id,points,amount_vnd,status FROM cashout_requests
+        `SELECT cashout_id,user_id,bank_account_id,points,policy_version,amount_vnd,status FROM cashout_requests
          WHERE idempotency_key=? FOR UPDATE`,
         [dto.idempotencyKey],
       );
       if (existing) {
-        if (String(existing.user_id) !== userId) throw new ConflictException('Idempotency key already belongs to another account');
+        if (String(existing.user_id) !== userId || Number(existing.points) !== dto.points ||
+          Number(existing.policy_version) !== dto.policyVersion ||
+          (existing.bank_account_id !== null && Number(existing.bank_account_id) !== dto.bankAccountId)) {
+          throw new ConflictException('Khóa giao dịch đã được sử dụng cho yêu cầu khác.');
+        }
         return { cashoutId: String(existing.cashout_id), points: Number(existing.points), amountVnd: String(existing.amount_vnd), status: existing.status, idempotent: true };
       }
 
@@ -152,6 +553,52 @@ export class CashoutsService {
 
       const [wallet] = await manager.query('SELECT wallet_id,status FROM wallets WHERE user_id=? FOR UPDATE', [userId]);
       if (!wallet || wallet.status !== 'ACTIVE') throw new ConflictException('Ví điểm hiện không thể giao dịch.');
+      const [linkedAccount] = await manager.query(
+        `SELECT bank_account_id,bank_identity_id,verification_method,bank_name,recipient_cipher,account_last4 FROM mock_bank_accounts
+         WHERE bank_account_id=? AND user_id=? AND active=1 FOR UPDATE`, [dto.bankAccountId, userId],
+      );
+      if (!linkedAccount) throw new NotFoundException('Tài khoản ngân hàng chưa được xác thực và liên kết.');
+      if (linkedAccount.bank_name === 'Family Bank') {
+        const [identity] = linkedAccount.bank_identity_id ? await manager.query(
+          `SELECT bank_name,account_holder_name,account_number FROM mock_bank_identities
+           WHERE bank_identity_id=? FOR UPDATE`, [linkedAccount.bank_identity_id]) : [];
+        const recipient = JSON.parse(new SecretBox().decrypt(linkedAccount.recipient_cipher));
+        if (!identity || identity.bank_name !== 'Family Bank' ||
+          String(identity.account_number) !== String(recipient.accountNumber) ||
+          String(identity.account_holder_name).trim().toUpperCase() !== String(recipient.accountHolderName).trim().toUpperCase()) {
+          throw new BadRequestException('Thông tin tài khoản Family Bank nhận tiền không còn hợp lệ.');
+        }
+      }
+      if ((linkedAccount.verification_method !== 'BANK' || linkedAccount.bank_name !== 'Family Bank') && dto.flowToken) {
+        throw new BadRequestException('Phiên xác thực này chỉ dùng cho Family Bank.');
+      }
+      if (linkedAccount.verification_method === 'BANK' && linkedAccount.bank_identity_id && linkedAccount.bank_name === 'Family Bank') {
+        if (!dto.flowToken) throw new BadRequestException('Thiếu phiên xác thực Family Bank.');
+        if (!dto.transferApprovalCode) throw new BadRequestException('Family Bank cần Digital OTP cho lần đổi điểm này.');
+        const [authorization] = await manager.query(
+          `SELECT authorization_id,code_hash FROM mock_bank_authorizations
+           WHERE bank_identity_id=? AND purpose='TRANSFER' AND user_id=? AND bank_account_id=?
+             AND points=? AND policy_version=?
+             AND used_at IS NULL AND expires_at>NOW() ORDER BY authorization_id DESC LIMIT 1 FOR UPDATE`,
+          [linkedAccount.bank_identity_id, userId, dto.bankAccountId, dto.points, dto.policyVersion],
+        );
+        const candidate = createHash('sha256').update(`${linkedAccount.bank_identity_id}:${dto.transferApprovalCode}`).digest();
+        if (!authorization || !timingSafeEqual(candidate, Buffer.from(authorization.code_hash, 'hex'))) {
+          throw new BadRequestException('Xác thực chuyển tiền của Family Bank không đúng hoặc đã hết hạn.');
+        }
+        await manager.query('UPDATE mock_bank_authorizations SET used_at=NOW() WHERE authorization_id=?', [authorization.authorization_id]);
+      }
+      if (linkedAccount.verification_method === 'EMAIL') {
+        if (!dto.emailChallengeId || !dto.emailOtp) throw new BadRequestException('Vui lòng xác nhận mã OTP gửi đến email đăng ký.');
+        const payload = await this.checkEmailChallenge(manager, userId, 'CASHOUT', dto.emailChallengeId, dto.emailOtp, true);
+        if (!payload || payload.bankAccountId !== dto.bankAccountId || payload.points !== dto.points ||
+          payload.policyVersion !== dto.policyVersion || payload.idempotencyKey !== dto.idempotencyKey) {
+          throw new BadRequestException('Mã email không khớp yêu cầu đổi điểm hoặc đã hết hạn.');
+        }
+      }
+      const bankName = linkedAccount.bank_name;
+      const recipientCipher = linkedAccount.recipient_cipher;
+      const accountLast4 = linkedAccount.account_last4;
       const [{ balance }] = await manager.query('SELECT COALESCE(SUM(points),0) balance FROM wallet_transactions WHERE wallet_id=?', [wallet.wallet_id]);
       if (Number(balance) < dto.points) throw new BadRequestException('Số dư điểm không đủ.');
 
@@ -166,11 +613,11 @@ export class CashoutsService {
       const amount = (BigInt(dto.points) / BigInt(step)) * BigInt(vndStep);
       if (amount <= 0n || amount > MAX_SAFE_VND) throw new BadRequestException('Số tiền đổi vượt giới hạn hỗ trợ.');
       const inserted = await manager.query(
-        `INSERT INTO cashout_requests(wallet_id,user_id,points,amount_vnd,points_per_step,vnd_per_step,
+        `INSERT INTO cashout_requests(wallet_id,user_id,bank_account_id,points,amount_vnd,points_per_step,vnd_per_step,
           policy_version,bank_name,recipient_cipher,account_last4,status,idempotency_key)
-         VALUES(?,?,?,?,?,?,?,?,?,?,'PENDING_REVIEW',?)`,
-        [wallet.wallet_id, userId, dto.points, amount.toString(), step, vndStep, Number(policy.version),
-          bankName, recipientCipher, accountNumber.slice(-4), dto.idempotencyKey],
+         VALUES(?,?,?,?,?,?,?,?,?,?,?,'PENDING_REVIEW',?)`,
+        [wallet.wallet_id, userId, linkedAccount.bank_account_id, dto.points, amount.toString(), step, vndStep, Number(policy.version),
+          bankName, recipientCipher, accountLast4, dto.idempotencyKey],
       );
       const cashoutId = String(inserted.insertId);
       await manager.query(
@@ -178,16 +625,43 @@ export class CashoutsService {
          VALUES(?,'CASHOUT',?,?,?)`,
         [wallet.wallet_id, -dto.points, cashoutId, `Đổi điểm thành tiền · yêu cầu #${cashoutId}`],
       );
+      let status = 'PENDING_REVIEW';
+      let transferReference: string | undefined;
+      if (linkedAccount.bank_name === 'Family Bank' && linkedAccount.verification_method === 'EMAIL') {
+        const transfer = await this.transferFromAdminSource(manager, cashoutId, linkedAccount.bank_account_id,
+          amount.toString());
+        transferReference = transfer.reference;
+        await manager.query(
+          `UPDATE cashout_requests SET status='PAID',transfer_reference=?,reviewed_by=?,reviewed_at=NOW(),
+           paid_by=?,paid_at=NOW() WHERE cashout_id=?`,
+          [transferReference, transfer.actorId, transfer.actorId, cashoutId],
+        );
+        status = 'PAID';
+      } else if (linkedAccount.verification_method === 'BANK' && linkedAccount.bank_identity_id) {
+        const transfer = await this.transferFromAdminSource(manager, cashoutId, linkedAccount.bank_account_id,
+          amount.toString());
+        transferReference = transfer.reference;
+        await manager.query(
+          `UPDATE cashout_requests SET status='PAID',transfer_reference=?,reviewed_by=?,reviewed_at=NOW(),
+           paid_by=?,paid_at=NOW() WHERE cashout_id=?`,
+          [transferReference, transfer.actorId, transfer.actorId, cashoutId],
+        );
+        status = 'PAID';
+      }
       await this.audit(manager, userId, 'CREATE_CASHOUT_REQUEST', 'CASHOUT', cashoutId, { points: dto.points, amountVnd: amount.toString() });
-      return { cashoutId, points: dto.points, amountVnd: amount.toString(), status: 'PENDING_REVIEW', idempotent: false };
+      return { cashoutId, points: dto.points, amountVnd: amount.toString(), status, transferReference, idempotent: false };
       });
     } catch (error) {
       const [existing] = await this.db.query(
-        `SELECT cashout_id,user_id,points,amount_vnd,status FROM cashout_requests WHERE idempotency_key=?`,
+        `SELECT cashout_id,user_id,bank_account_id,points,policy_version,amount_vnd,status FROM cashout_requests WHERE idempotency_key=?`,
         [dto.idempotencyKey],
       );
       if (existing) {
-        if (String(existing.user_id) !== userId) throw new ConflictException('Idempotency key already belongs to another account');
+        if (String(existing.user_id) !== userId || Number(existing.points) !== dto.points ||
+          Number(existing.policy_version) !== dto.policyVersion ||
+          (existing.bank_account_id !== null && Number(existing.bank_account_id) !== dto.bankAccountId)) {
+          throw new ConflictException('Khóa giao dịch đã được sử dụng cho yêu cầu khác.');
+        }
         return { cashoutId: String(existing.cashout_id), points: Number(existing.points), amountVnd: String(existing.amount_vnd), status: existing.status, idempotent: true };
       }
       throw error;
@@ -229,6 +703,7 @@ export class CashoutsService {
         cashoutId: String(request.cashout_id), userId: String(request.user_id), fullName: request.full_name, email: request.email,
         points: Number(request.points), amountVnd: String(request.amount_vnd), pointsPerStep: Number(request.points_per_step),
         vndPerStep: Number(request.vnd_per_step), policyVersion: Number(request.policy_version), bankName: request.bank_name,
+        payoutMode: request.bank_account_id ? 'SIMULATED_BANK' : 'LEGACY_MANUAL',
         accountHolderName: recipient.accountHolderName, accountNumber: recipient.accountNumber, status: request.status,
         decisionReason: request.decision_reason, transferReference: request.transfer_reference, createdAt: request.created_at,
         reviewedAt: request.reviewed_at, paidAt: request.paid_at,
@@ -253,18 +728,104 @@ export class CashoutsService {
     return this.failPending(cashoutId, reason, actorId, ip, 'REJECTED', 'REJECT_CASHOUT');
   }
 
-  markPaid(cashoutId: string, transferReference: string, actorId: string, ip?: string) {
+  async adminSource() {
+    const [row] = await this.db.query(
+      `SELECT s.balance_vnd,s.updated_at,i.bank_name,i.account_holder_name,i.account_number
+       FROM admin_payout_source s JOIN mock_bank_identities i ON i.bank_identity_id=s.bank_identity_id
+       WHERE s.source_account_id=1`);
+    return row ? { linked: true, bankName: row.bank_name, accountHolderName: row.account_holder_name,
+      accountNumber: row.account_number, balanceVnd: String(row.balance_vnd), updatedAt: row.updated_at } : { linked: false };
+  }
+
+  async linkAdminSource(actorId: string, dto: AdminPayoutSourceDto) {
+    const identity = await this.bankIdentity(dto);
+    if (!identity.digital_otp_hash || !(await compare(dto.digitalOtp, identity.digital_otp_hash))) {
+      throw new BadRequestException('Digital OTP của tài khoản nguồn không chính xác hoặc chưa được thiết lập.');
+    }
+    await this.db.transaction(async (manager) => {
+      const [existing] = await manager.query('SELECT bank_identity_id,balance_vnd FROM admin_payout_source WHERE source_account_id=1 FOR UPDATE');
+      if (existing && Number(existing.balance_vnd) > 0 && Number(existing.bank_identity_id) !== Number(identity.bank_identity_id)) {
+        throw new ConflictException('Tài khoản nguồn còn số dư mô phỏng. Hãy dùng hết hoặc giữ tài khoản hiện tại.');
+      }
+      await manager.query(
+        `INSERT INTO admin_payout_source(source_account_id,bank_identity_id,linked_by) VALUES(1,?,?)
+         ON DUPLICATE KEY UPDATE bank_identity_id=VALUES(bank_identity_id),linked_by=VALUES(linked_by)`,
+        [identity.bank_identity_id, actorId]);
+      await this.audit(manager, actorId, 'LINK_ADMIN_PAYOUT_SOURCE', 'ADMIN_PAYOUT_SOURCE', 1,
+        { bankName: identity.bank_name, accountLast4: String(identity.account_number).slice(-4) });
+    });
+    return this.adminSource();
+  }
+
+  async topupAdminSource(actorId: string, dto: AdminSourceTopupDto) {
+    await this.db.transaction(async (manager) => {
+      const [source] = await manager.query('SELECT balance_vnd FROM admin_payout_source WHERE source_account_id=1 FOR UPDATE');
+      if (!source) throw new ConflictException('Hãy liên kết tài khoản ngân hàng nguồn trước.');
+      const balance = BigInt(source.balance_vnd) + BigInt(dto.amountVnd);
+      if (balance > MAX_SAFE_VND) throw new BadRequestException('Số dư mô phỏng vượt giới hạn hỗ trợ.');
+      await manager.query('UPDATE admin_payout_source SET balance_vnd=? WHERE source_account_id=1', [balance.toString()]);
+      await manager.query('INSERT INTO admin_payout_ledger(amount_vnd,balance_after_vnd,created_by) VALUES(?,?,?)',
+        [dto.amountVnd, balance.toString(), actorId]);
+      await this.audit(manager, actorId, 'TOPUP_ADMIN_PAYOUT_SOURCE', 'ADMIN_PAYOUT_SOURCE', 1, { amountVnd: dto.amountVnd });
+    });
+    return this.adminSource();
+  }
+
+  adminSourceTransfers() {
+    return this.db.query(
+      `SELECT l.ledger_id,l.cashout_id,l.amount_vnd,l.balance_after_vnd,l.transfer_reference,l.created_at,
+              c.bank_name,c.account_last4,u.full_name
+       FROM admin_payout_ledger l LEFT JOIN cashout_requests c ON c.cashout_id=l.cashout_id
+       LEFT JOIN users u ON u.user_id=c.user_id ORDER BY l.ledger_id DESC LIMIT 50`);
+  }
+
+  markPaid(cashoutId: string, transferReference: string | undefined, actorId: string, ip?: string) {
     return this.db.transaction(async (manager) => {
       const request = await this.lockRequest(manager, cashoutId);
       if (request.status !== 'APPROVED') throw new ConflictException('Only approved requests can be marked as paid');
+      let reference = transferReference?.trim();
+      if (request.bank_account_id) {
+        const [recipient] = await manager.query('SELECT bank_account_id FROM mock_bank_accounts WHERE bank_account_id=? FOR UPDATE', [request.bank_account_id]);
+        if (!recipient) throw new ConflictException('Tài khoản nhận tiền không còn tồn tại.');
+        reference = (await this.transferFromAdminSource(manager, cashoutId, recipient.bank_account_id,
+          String(request.amount_vnd), actorId)).reference;
+      } else {
+        if (!reference) throw new BadRequestException('Vui lòng nhập mã giao dịch ngân hàng.');
+        await this.transferFromAdminSource(manager, cashoutId, null, String(request.amount_vnd), actorId, reference);
+      }
+      if (!reference) throw new BadRequestException('Vui lòng nhập mã giao dịch ngân hàng.');
       await manager.query(
         `UPDATE cashout_requests SET status='PAID',transfer_reference=?,paid_by=?,paid_at=NOW()
          WHERE cashout_id=?`,
-        [transferReference.trim(), actorId, cashoutId],
+        [reference, actorId, cashoutId],
       );
-      await this.audit(manager, actorId, 'MARK_CASHOUT_PAID', 'CASHOUT', cashoutId, { transferReference: transferReference.trim() }, ip);
-      return { ok: true, status: 'PAID' };
+      await this.audit(manager, actorId, 'MARK_CASHOUT_PAID', 'CASHOUT', cashoutId, { transferReference: reference }, ip);
+      return { ok: true, status: 'PAID', transferReference: reference };
     });
+  }
+
+  private async transferFromAdminSource(manager: EntityManager, cashoutId: string, bankAccountId: number | null,
+    amountVnd: string, actorId?: string, suppliedReference?: string) {
+    const [source] = await manager.query(
+      `SELECT s.balance_vnd,s.linked_by,i.bank_name FROM admin_payout_source s
+       JOIN mock_bank_identities i ON i.bank_identity_id=s.bank_identity_id
+       WHERE s.source_account_id=1 FOR UPDATE`);
+    if (!source) throw new ConflictException('Admin chưa liên kết tài khoản ngân hàng nguồn.');
+    if (source.bank_name !== 'Family Bank') throw new ConflictException('Tài khoản nguồn phải thuộc Family Bank.');
+    if (BigInt(source.balance_vnd) < BigInt(amountVnd)) throw new ConflictException('Số dư tài khoản nguồn không đủ để chi tiền.');
+    const balance = BigInt(source.balance_vnd) - BigInt(amountVnd);
+    const reference = suppliedReference ?? `SIM-ADMIN-${randomUUID()}`;
+    const payerId = actorId ?? String(source.linked_by);
+    await manager.query('UPDATE admin_payout_source SET balance_vnd=? WHERE source_account_id=1', [balance.toString()]);
+    if (bankAccountId !== null) {
+      await manager.query('UPDATE mock_bank_accounts SET balance_vnd=balance_vnd+? WHERE bank_account_id=?',
+        [amountVnd, bankAccountId]);
+      await manager.query('INSERT INTO mock_bank_transfers(bank_account_id,cashout_id,amount_vnd,transfer_reference) VALUES(?,?,?,?)',
+        [bankAccountId, cashoutId, amountVnd, reference]);
+    }
+    await manager.query('INSERT INTO admin_payout_ledger(cashout_id,amount_vnd,balance_after_vnd,transfer_reference,created_by) VALUES(?,?,?,?,?)',
+      [cashoutId, `-${amountVnd}`, balance.toString(), reference, payerId]);
+    return { reference, actorId: payerId };
   }
 
   fail(cashoutId: string, reason: string, actorId: string, ip?: string) {
@@ -287,7 +848,7 @@ export class CashoutsService {
 
   private async lockRequest(manager: EntityManager, cashoutId: string) {
     const [request] = await manager.query(
-      `SELECT cashout_id,wallet_id,user_id,points,amount_vnd,status FROM cashout_requests
+      `SELECT cashout_id,wallet_id,user_id,bank_account_id,points,amount_vnd,status FROM cashout_requests
        WHERE cashout_id=? FOR UPDATE`,
       [cashoutId],
     );

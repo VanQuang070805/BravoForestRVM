@@ -6634,6 +6634,15 @@ body,
 }
 
 .customer-cashout { margin: 0 0 32px; padding: clamp(22px, 3vw, 34px); border: 1px solid var(--line-dark); background: #fff; }
+.payout-recipient-card { border: 1px solid #e2e8e5; border-radius: 18px; padding: 6px 18px; background: #f9faf9; }
+.payout-recipient-card > div { display: flex; justify-content: space-between; gap: 16px; padding: 15px 0; border-bottom: 1px solid #e8ece9; }
+.payout-recipient-card > div span { color: #77837d; font-size: 12px; }
+.payout-recipient-card > div strong { color: #202d27; font-size: 13px; text-align: right; overflow-wrap: anywhere; }
+.payout-recipient-card > small { display: block; padding: 12px 0; color: #627369; }
+.payout-edit { border: 0; background: none; color: #c34a16; font-weight: 700; cursor: pointer; }
+.payout-form-actions { display: flex; gap: 9px; align-items: center; }
+.payout-form-actions > button:first-child:not(:last-child) { min-height: 43px; padding: 0 18px; border: 1px solid #e1e8e3; border-radius: 10px; background: #f8faf9; color: #52665a; cursor: pointer; }
+.payout-form-actions .cashout-submit { flex: 1; }
 .customer-cashout-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 22px; margin-bottom: 24px; }
 .customer-cashout-kicker { margin: 0 0 8px; color: #52715e; font: 700 10px/1.4 var(--font-mono); letter-spacing: .075em; }
 .customer-cashout-heading h2 { margin: 0; color: #112a1d; font: 750 clamp(22px, 2.5vw, 30px)/1.15 var(--font-display); letter-spacing: -.045em; }

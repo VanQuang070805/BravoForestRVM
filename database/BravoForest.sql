@@ -483,6 +483,7 @@ CREATE TABLE cashout_requests (
     cashout_id          BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
     wallet_id           BIGINT UNSIGNED NOT NULL,
     user_id             BIGINT UNSIGNED NOT NULL,
+    bank_account_id     BIGINT UNSIGNED NULL,
     points              INT UNSIGNED NOT NULL,
     amount_vnd          BIGINT UNSIGNED NOT NULL,
     points_per_step     INT UNSIGNED NOT NULL,
@@ -508,6 +509,138 @@ CREATE TABLE cashout_requests (
     INDEX idx_co_user_time (user_id, created_at),
     INDEX idx_co_status_time (status, created_at)
 ) ENGINE=InnoDB;
+
+-- Development-only simulated bank ledger.
+CREATE TABLE mock_bank_identities (
+    bank_identity_id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    login VARCHAR(150) NOT NULL UNIQUE,
+    password_hash VARCHAR(255) NOT NULL,
+    digital_otp_hash VARCHAR(255) NULL,
+    bank_name VARCHAR(100) NOT NULL,
+    account_holder_name VARCHAR(120) NOT NULL,
+    account_number VARCHAR(34) NOT NULL UNIQUE,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+CREATE TABLE mock_bank_authorizations (
+    authorization_id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    bank_identity_id BIGINT UNSIGNED NOT NULL,
+    code_hash CHAR(64) NOT NULL,
+    purpose ENUM('LINK','TRANSFER') NOT NULL DEFAULT 'LINK',
+    user_id BIGINT UNSIGNED NULL,
+    bank_account_id BIGINT UNSIGNED NULL,
+    points INT UNSIGNED NULL,
+    policy_version INT UNSIGNED NULL,
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_mbauth_identity FOREIGN KEY (bank_identity_id) REFERENCES mock_bank_identities(bank_identity_id),
+    CONSTRAINT fk_mbauth_user FOREIGN KEY (user_id) REFERENCES users(user_id),
+    INDEX idx_mbauth_identity_time (bank_identity_id,created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE family_bank_otp_challenges (
+    challenge_id CHAR(36) PRIMARY KEY,
+    bank_identity_id BIGINT UNSIGNED NOT NULL,
+    code_hash CHAR(64) NOT NULL,
+    purpose ENUM('LINK','TRANSFER') NOT NULL DEFAULT 'LINK',
+    user_id BIGINT UNSIGNED NULL,
+    bank_account_id BIGINT UNSIGNED NULL,
+    points INT UNSIGNED NULL,
+    policy_version INT UNSIGNED NULL,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_fbotp_identity FOREIGN KEY (bank_identity_id) REFERENCES mock_bank_identities(bank_identity_id),
+    CONSTRAINT fk_fbotp_user FOREIGN KEY (user_id) REFERENCES users(user_id),
+    INDEX idx_fbotp_identity_time (bank_identity_id,created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE mock_bank_accounts (
+    bank_account_id       BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    user_id               BIGINT UNSIGNED NOT NULL,
+    active                BOOLEAN NOT NULL DEFAULT TRUE,
+    bank_identity_id      BIGINT UNSIGNED NULL UNIQUE,
+    verification_method   ENUM('BANK','EMAIL') NOT NULL DEFAULT 'BANK',
+    bank_name             VARCHAR(100) NOT NULL,
+    recipient_cipher      TEXT NOT NULL,
+    account_last4         CHAR(4) NOT NULL,
+    balance_vnd           BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    updated_at            DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_mba_user FOREIGN KEY (user_id) REFERENCES users(user_id),
+    CONSTRAINT fk_mba_identity FOREIGN KEY (bank_identity_id) REFERENCES mock_bank_identities(bank_identity_id),
+    INDEX idx_mba_user_active (user_id,active)
+) ENGINE=InnoDB;
+
+ALTER TABLE cashout_requests ADD CONSTRAINT fk_co_bank_account
+    FOREIGN KEY (bank_account_id) REFERENCES mock_bank_accounts(bank_account_id);
+
+ALTER TABLE mock_bank_authorizations
+    ADD CONSTRAINT fk_mbauth_account FOREIGN KEY (bank_account_id) REFERENCES mock_bank_accounts(bank_account_id);
+ALTER TABLE family_bank_otp_challenges
+    ADD CONSTRAINT fk_fbotp_account FOREIGN KEY (bank_account_id) REFERENCES mock_bank_accounts(bank_account_id);
+
+CREATE TABLE mock_bank_transfers (
+    transfer_id           BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    bank_account_id       BIGINT UNSIGNED NOT NULL,
+    cashout_id            BIGINT UNSIGNED NOT NULL UNIQUE,
+    amount_vnd            BIGINT UNSIGNED NOT NULL,
+    transfer_reference    VARCHAR(120) NOT NULL UNIQUE,
+    created_at            DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_mbt_account FOREIGN KEY (bank_account_id) REFERENCES mock_bank_accounts(bank_account_id),
+    CONSTRAINT fk_mbt_cashout FOREIGN KEY (cashout_id) REFERENCES cashout_requests(cashout_id),
+    CONSTRAINT chk_mbt_amount CHECK (amount_vnd > 0),
+    INDEX idx_mbt_account_time (bank_account_id,created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE cashout_email_challenges (
+    challenge_id CHAR(36) PRIMARY KEY,
+    user_id BIGINT UNSIGNED NOT NULL,
+    purpose ENUM('RECIPIENT','CASHOUT') NOT NULL,
+    code_hash CHAR(64) NOT NULL,
+    payload_cipher TEXT NOT NULL,
+    attempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    expires_at DATETIME NOT NULL,
+    used_at DATETIME NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_cec_user FOREIGN KEY (user_id) REFERENCES users(user_id),
+    INDEX idx_cec_user_purpose_time (user_id,purpose,created_at)
+) ENGINE=InnoDB;
+
+CREATE TABLE admin_payout_source (
+    source_account_id TINYINT UNSIGNED PRIMARY KEY,
+    bank_identity_id BIGINT UNSIGNED NOT NULL,
+    balance_vnd BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    linked_by BIGINT UNSIGNED NOT NULL,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_aps_identity FOREIGN KEY (bank_identity_id) REFERENCES mock_bank_identities(bank_identity_id),
+    CONSTRAINT fk_aps_admin FOREIGN KEY (linked_by) REFERENCES users(user_id),
+    CONSTRAINT chk_aps_singleton CHECK (source_account_id=1)
+) ENGINE=InnoDB;
+
+CREATE TABLE admin_payout_ledger (
+    ledger_id BIGINT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
+    cashout_id BIGINT UNSIGNED NULL UNIQUE,
+    amount_vnd BIGINT NOT NULL,
+    balance_after_vnd BIGINT UNSIGNED NOT NULL,
+    transfer_reference VARCHAR(120) NULL UNIQUE,
+    created_by BIGINT UNSIGNED NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_apl_cashout FOREIGN KEY (cashout_id) REFERENCES cashout_requests(cashout_id),
+    CONSTRAINT fk_apl_admin FOREIGN KEY (created_by) REFERENCES users(user_id)
+) ENGINE=InnoDB;
+
+INSERT INTO mock_bank_identities(login,password_hash,digital_otp_hash,bank_name,account_holder_name,account_number)
+VALUES('treasury.demo@familybank.local',
+       '$2b$12$V3yMd3Zae.hTUsT9YZe7a.N9mZrM/iApapdBprJgWjVO3XtmyCVri',
+       '$2b$12$ynI6voz22VueNxMkd6K97eqLFcCdI/LYDXvNziRJNQXA.b2PPv3Qq',
+       'Family Bank','BRAVOFOREST TREASURY','888800009999');
+
+INSERT INTO mock_bank_identities(login,password_hash,digital_otp_hash,bank_name,account_holder_name,account_number)
+VALUES('customer.demo@familybank.local',
+       '$2b$12$koHrqkWObVyhCTYw9EjmOOFukIbfuKFyS1PQh9ZhYEuNrNx4XWd6a',
+       NULL,'Family Bank','FAMILY BANK DEMO','888800001234');
 
 -- =====================================================================
 -- 6.2 ĐỔI ĐIỂM THÀNH ĐIỂM CHUYÊN CẦN (MẶC ĐỊNH TẮT)

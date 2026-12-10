@@ -17,6 +17,7 @@ type Policy = {
   maxPointsPerDay?: number | null;
   version?: number;
 };
+type PayoutSource = { linked: boolean; bankName?: string; accountHolderName?: string; accountNumber?: string; balanceVnd?: string };
 
 const statusNames: Record<string, string> = {
   PENDING_REVIEW: 'Chờ duyệt', APPROVED: 'Đã duyệt', PAID: 'Đã chuyển', REJECTED: 'Từ chối · đã hoàn điểm', FAILED: 'Lỗi · đã hoàn điểm',
@@ -27,6 +28,10 @@ const date = (value: unknown) => value ? new Date(String(value)).toLocaleString(
 
 export function AdminCashoutsPage() {
   const policyQuery = useApi<Policy>('/admin/cashouts/policy');
+  const sourceQuery = useApi<PayoutSource>('/admin/cashouts/source');
+  const sourceTransfersQuery = useApi<Row[]>('/admin/cashouts/source/transfers');
+  const [sourceBusy, setSourceBusy] = useState(false);
+  const [sourceEditing, setSourceEditing] = useState(false);
   const [enabled, setEnabled] = useState(false);
   const [pointsPerStep, setPointsPerStep] = useState('');
   const [vndPerStep, setVndPerStep] = useState('');
@@ -69,6 +74,16 @@ export function AdminCashoutsPage() {
   const requests = rowsFrom<Row>(requestsQuery.data);
   const pageInfo = requestsQuery.data && typeof requestsQuery.data === 'object' ? requestsQuery.data as Row : {};
 
+  useEffect(() => {
+    const refreshOnReturn = () => {
+      sourceQuery.refresh();
+      sourceTransfersQuery.refresh();
+      requestsQuery.refresh();
+    };
+    window.addEventListener('focus', refreshOnReturn);
+    return () => window.removeEventListener('focus', refreshOnReturn);
+  }, [sourceQuery.refresh, sourceTransfersQuery.refresh, requestsQuery.refresh]);
+
   const savePolicy = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setNotice(null);
@@ -90,6 +105,32 @@ export function AdminCashoutsPage() {
     } finally {
       setPolicyBusy(false);
     }
+  };
+
+  const linkSource = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setSourceBusy(true); setNotice(null);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try {
+      await apiPost('/admin/cashouts/source/link', {
+        login: form.get('login'), password: form.get('password'), digitalOtp: form.get('digitalOtp'),
+      });
+      formElement.reset(); setSourceEditing(false); sourceQuery.refresh();
+      setNotice({ type: 'success', text: 'Đã liên kết tài khoản ngân hàng nguồn của admin.' });
+    } catch (error) { setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Không thể liên kết tài khoản nguồn.' }); }
+    finally { setSourceBusy(false); }
+  };
+
+  const topupSource = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setSourceBusy(true); setNotice(null);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    try {
+      await apiPost('/admin/cashouts/source/topup', { amountVnd: Number(form.get('amountVnd')) });
+      formElement.reset(); sourceQuery.refresh(); sourceTransfersQuery.refresh();
+      setNotice({ type: 'success', text: 'Đã nạp tiền mô phỏng vào tài khoản nguồn.' });
+    } catch (error) { setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Không thể nạp tiền mô phỏng.' }); }
+    finally { setSourceBusy(false); }
   };
 
   const fetchDetail = async (id: string) => {
@@ -117,10 +158,12 @@ export function AdminCashoutsPage() {
     try {
       if (action === 'approve') await apiPost(`/admin/cashouts/${selected.cashoutId}/approve`);
       if (action === 'reject') await apiPost(`/admin/cashouts/${selected.cashoutId}/reject`, { reason: form.get('reason') });
-      if (action === 'paid') await apiPost(`/admin/cashouts/${selected.cashoutId}/paid`, { transferReference: form.get('transferReference') });
+      if (action === 'paid') await apiPost(`/admin/cashouts/${selected.cashoutId}/paid`,
+        selected.payoutMode === 'SIMULATED_BANK' ? {} : { transferReference: form.get('transferReference') });
       if (action === 'failed') await apiPost(`/admin/cashouts/${selected.cashoutId}/failed`, { reason: form.get('failureReason') });
-      setNotice({ type: 'success', text: action === 'paid' ? 'Đã ghi nhận chuyển khoản thành công.' : action === 'failed' || action === 'reject' ? 'Đã cập nhật trạng thái và hoàn điểm cho khách.' : 'Đã duyệt yêu cầu. Hãy chuyển khoản rồi ghi nhận mã giao dịch.' });
+      setNotice({ type: 'success', text: action === 'paid' ? 'Đã trừ tiền tài khoản nguồn và ghi nhận chuyển khoản thành công.' : action === 'failed' || action === 'reject' ? 'Đã cập nhật trạng thái và hoàn điểm cho khách.' : 'Đã duyệt yêu cầu. Tiền nguồn sẽ trừ khi bạn bấm Chuyển tiền mô phỏng.' });
       requestsQuery.refresh();
+      if (action === 'paid') { sourceQuery.refresh(); sourceTransfersQuery.refresh(); }
       await fetchDetail(String(selected.cashoutId));
     } catch (error) {
       setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Không thể cập nhật yêu cầu.' });
@@ -132,6 +175,15 @@ export function AdminCashoutsPage() {
       <PageTitle title="Đổi điểm thành tiền" description="Cấu hình tỷ lệ quy đổi và xử lý yêu cầu chi trả từ sổ cái điểm." />
 
       {notice && <div className={`admin-cashout-notice ${notice.type}`} role={notice.type === 'error' ? 'alert' : 'status'}>{notice.text}</div>}
+
+      <section className="admin-cashout-policy" aria-labelledby="payout-source-title">
+        <div className="admin-cashout-section-head"><div><h2 id="payout-source-title">Tài khoản ngân hàng nguồn</h2><p>Liên kết Family Bank của admin để chuyển tiền mô phỏng cho khách hàng.</p></div>{sourceQuery.data?.linked && <button type="button" className="button button-dark" onClick={() => setSourceEditing((value) => !value)}>{sourceEditing ? 'Đóng' : 'Đổi tài khoản'}</button>}</div>
+        {sourceQuery.loading ? <p>Đang tải tài khoản nguồn…</p> : sourceQuery.error ? <p className="admin-cashout-error">{sourceQuery.error}</p> : sourceQuery.data?.linked && !sourceEditing ? <>
+          <div className="admin-cashout-recipient"><div><span>Ngân hàng</span><strong>{sourceQuery.data.bankName}</strong></div><div><span>Số tài khoản</span><strong>{sourceQuery.data.accountNumber}</strong></div><div><span>Chủ tài khoản</span><strong>{sourceQuery.data.accountHolderName}</strong></div><div><span>Số dư có thể chi</span><strong>{vnd(sourceQuery.data.balanceVnd || 0)}</strong></div></div>
+          <form className="admin-source-topup" onSubmit={topupSource}><label><span>Nạp tiền mô phỏng (VND)</span><input name="amountVnd" type="number" required min="1" max="1000000000" step="1" placeholder="Ví dụ: 1000000" /></label><button className="button button-dark" disabled={sourceBusy}>Nạp tiền</button></form>
+        </> : <form className="admin-source-link" onSubmit={linkSource}><p>Đăng nhập tài khoản Family Bank dành cho admin và nhập Digital OTP để liên kết.</p><div className="admin-cashout-fields"><label><span>Email Family Bank</span><input name="login" type="email" required placeholder="treasury.demo@familybank.local" /></label><label><span>Mật khẩu ngân hàng</span><input name="password" type="password" required minLength={8} /></label><label><span>Digital OTP</span><input name="digitalOtp" inputMode="numeric" pattern="[0-9]{6}" required placeholder="6 chữ số" /></label></div><button className="button button-dark" disabled={sourceBusy}>{sourceBusy ? 'Đang xác thực…' : 'Liên kết tài khoản nguồn'}</button></form>}
+        {sourceQuery.data?.linked && <div className="admin-source-ledger"><h3>Giao dịch nguồn gần đây</h3>{rowsFrom<Row>(sourceTransfersQuery.data).length ? rowsFrom<Row>(sourceTransfersQuery.data).map((row) => <div key={row.ledger_id}><span>{row.cashout_id ? `Chi yêu cầu #${row.cashout_id} · ${row.full_name || ''}` : 'Nạp tiền mô phỏng'}</span><strong>{Number(row.amount_vnd) > 0 ? '+' : ''}{vnd(row.amount_vnd)}</strong></div>) : <p>Chưa có giao dịch.</p>}</div>}
+      </section>
 
       <section className="admin-cashout-policy" aria-labelledby="cashout-policy-title">
         <div className="admin-cashout-section-head">
@@ -148,7 +200,7 @@ export function AdminCashoutsPage() {
               <label><span>Hạn mức mỗi ngày (điểm)</span><input type="number" min="1" max="2000000000" step="1" value={maxPointsPerDay} onChange={(event) => setMaxPointsPerDay(event.target.value)} placeholder="Nhập số điểm" /></label>
               <label className="admin-cashout-switch"><input type="checkbox" checked={enabled} onChange={(event) => setEnabled(event.target.checked)} /><span>Mở chức năng cho khách hàng</span></label>
             </div>
-            <p className="admin-cashout-hint">Các mức tối thiểu và tối đa phải chia hết cho “điểm mỗi bậc”. Lưu cấu hình chưa chuyển tiền; admin vẫn cần duyệt và ghi nhận giao dịch chuyển khoản.</p>
+            <p className="admin-cashout-hint">Các mức tối thiểu và tối đa phải chia hết cho “điểm mỗi bậc”. Family Bank tự động chi trả sau khi khách xác nhận OTP; ngân hàng khác cần admin duyệt và chuyển tiền mô phỏng.</p>
             <div className="admin-cashout-policy-footer">
               <span>{policyQuery.data?.version ? `Phiên bản ${policyQuery.data.version}` : 'Chưa có chính sách lưu'}</span>
               <button type="submit" className="button button-dark" disabled={policyBusy || policyQuery.loading}>{policyBusy ? 'Đang lưu…' : 'Lưu chính sách'}</button>
@@ -212,11 +264,11 @@ export function AdminCashoutsPage() {
         {selected.decisionReason && <p className="admin-cashout-detail-reason">Lý do: {selected.decisionReason}</p>}
         {selected.transferReference && <p className="admin-cashout-detail-reason">Mã giao dịch: {selected.transferReference}</p>}
         {selected.status === 'PENDING_REVIEW' && <div className="admin-cashout-actions">
-          <form onSubmit={(event) => void mutate(event, 'approve')}><button type="submit" className="button button-dark">Duyệt yêu cầu</button></form>
+          <form onSubmit={(event) => void mutate(event, 'approve')}><button type="submit" className="button button-dark">Duyệt (chưa trừ tiền)</button></form>
           <form onSubmit={(event) => void mutate(event, 'reject')}><label><span>Lý do từ chối</span><input name="reason" required minLength={4} maxLength={255} placeholder="Nêu lý do để khách biết" /></label><button type="submit" className="button button-danger">Từ chối và hoàn điểm</button></form>
         </div>}
         {selected.status === 'APPROVED' && <div className="admin-cashout-actions">
-          <form onSubmit={(event) => void mutate(event, 'paid')}><label><span>Mã giao dịch ngân hàng</span><input name="transferReference" required minLength={3} maxLength={120} placeholder="Mã tham chiếu từ ngân hàng" /></label><button type="submit" className="button button-dark">Xác nhận đã chuyển</button></form>
+          <form onSubmit={(event) => void mutate(event, 'paid')}>{selected.payoutMode === 'LEGACY_MANUAL' && <label><span>Mã giao dịch ngân hàng</span><input name="transferReference" required minLength={3} maxLength={120} placeholder="Mã tham chiếu từ ngân hàng" /></label>}<button type="submit" className="button button-dark" disabled={!sourceQuery.data?.linked}>{selected.payoutMode === 'SIMULATED_BANK' ? 'Chuyển tiền mô phỏng cho khách' : 'Xác nhận đã chuyển và trừ tiền nguồn'}</button></form>
           <form onSubmit={(event) => void mutate(event, 'failed')}><label><span>Lý do chuyển khoản thất bại</span><input name="failureReason" required minLength={4} maxLength={255} placeholder="Ghi rõ xác nhận từ ngân hàng" /></label><label className="admin-cashout-confirm"><input name="notSent" type="checkbox" required /><span>Tôi xác nhận khoản này chưa được chuyển cho khách</span></label><button type="submit" className="button button-danger">Đánh dấu thất bại và hoàn điểm</button></form>
         </div>}
       </section>}
