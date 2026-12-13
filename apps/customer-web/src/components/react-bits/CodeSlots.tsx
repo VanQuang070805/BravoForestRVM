@@ -36,6 +36,7 @@ export interface CodeSlotsProps {
   caret?: boolean;
   disabled?: boolean;
   autoFocus?: boolean;
+  autoComplete?: 'one-time-code' | 'off';
   accentColor?: string;
   inkColor?: string;
   slotColor?: string;
@@ -63,6 +64,7 @@ export const CodeSlots: React.FC<CodeSlotsProps> = ({
   caret = true,
   disabled = false,
   autoFocus = false,
+  autoComplete = 'one-time-code',
   accentColor = '#15803d',
   inkColor = '#166534',
   slotColor = '#f0fdf4',
@@ -408,7 +410,7 @@ export const CodeSlots: React.FC<CodeSlotsProps> = ({
           className="code-slots__input"
           type="text"
           inputMode="numeric"
-          autoComplete="one-time-code"
+          autoComplete={autoComplete}
           pattern="[0-9]*"
           value=""
           maxLength={length}

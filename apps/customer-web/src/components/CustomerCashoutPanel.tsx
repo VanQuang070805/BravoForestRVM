@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import dynamic from 'next/dynamic';
 import { ArrowRight, ArrowUpRight, Banknote, Check, Clock3, Landmark, ShieldCheck } from 'lucide-react';
 import { ApiError, apiPost, createIdempotencyKey } from '../lib/api';
@@ -25,6 +25,9 @@ type MockBankResponse = MockBankAccount | { linked: false };
 const fmtNumber = (value: number | string) => Number(value || 0).toLocaleString('vi-VN');
 const fmtVnd = (value: number | string) => `${fmtNumber(value)} ₫`;
 const dateLabel = (value: unknown) => value ? new Date(String(value)).toLocaleString('vi-VN', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+const otpErrorMessage = (error: unknown) => error instanceof ApiError && error.status === 429
+  ? 'Bạn đã yêu cầu mã quá nhiều lần. Vui lòng đợi khoảng 1 phút rồi thử lại.'
+  : error instanceof Error ? error.message : 'Không thể xử lý mã OTP lúc này.';
 
 const statusLabel: Record<string, string> = {
   PENDING_REVIEW: 'Đang chờ duyệt', APPROVED: 'Đã duyệt', PAID: 'Đã chuyển tiền',
@@ -36,6 +39,8 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
   const bankQuery = useApi<MockBankResponse>('/mock-bank/account');
   const bankAccount = bankQuery.data?.linked ? bankQuery.data : null;
   const [linkBusy, setLinkBusy] = useState(false);
+  const linkingRef = useRef(false);
+  const [recipientSendReadyAt, setRecipientSendReadyAt] = useState(0);
   const [linkNotice, setLinkNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const [selectedBank, setSelectedBank] = useState('Family Bank');
   const [editingRecipient, setEditingRecipient] = useState(false);
@@ -47,6 +52,8 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
   const [cashoutChallengeId, setCashoutChallengeId] = useState('');
   const [cashoutOtp, setCashoutOtp] = useState('');
   const [cashoutEmailHint, setCashoutEmailHint] = useState('');
+  const [cashoutSendReadyAt, setCashoutSendReadyAt] = useState(0);
+  const [now, setNow] = useState(0);
   const [page, setPage] = useState(1);
   const requestsQuery = useApi<unknown>(`/cashouts?page=${page}&pageSize=5`);
   const requests = rowsFrom<Row>(requestsQuery.data);
@@ -57,6 +64,18 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
   const [busy, setBusy] = useState(false);
   const submittingRef = useRef(false);
   const idempotencyKeyRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (recipientSendReadyAt <= Date.now() && cashoutSendReadyAt <= Date.now()) return;
+    const timer = window.setInterval(() => {
+      const current = Date.now();
+      setNow(current);
+      if (recipientSendReadyAt <= current && cashoutSendReadyAt <= current) window.clearInterval(timer);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [recipientSendReadyAt, cashoutSendReadyAt]);
+  const recipientWait = Math.max(0, Math.ceil((recipientSendReadyAt - (now || Date.now())) / 1000));
+  const cashoutWait = Math.max(0, Math.ceil((cashoutSendReadyAt - (now || Date.now())) / 1000));
 
   const pointsPerStep = Number(policy?.pointsPerStep || 0);
   const vndPerStep = Number(policy?.vndPerStep || 0);
@@ -77,7 +96,9 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
 
   const linkBank = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (linkBusy) return;
+    if (linkingRef.current) return;
+    if (selectedBank !== 'Demo Bank' && !recipientChallengeId && recipientSendReadyAt > Date.now()) return;
+    linkingRef.current = true;
     setLinkBusy(true);
     setLinkNotice(null);
     const formElement = event.currentTarget;
@@ -90,6 +111,9 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
           });
           setRecipientChallengeId(result.challengeId);
           setRecipientEmailHint(result.emailHint);
+          setRecipientOtp('');
+          setRecipientSendReadyAt(Date.now() + 60_000);
+          setNow(Date.now());
           setLinkNotice({ kind: 'success', text: `Đã gửi mã xác nhận đến ${result.emailHint}. Nhập mã để lưu tài khoản nhận tiền.` });
           return;
         }
@@ -111,13 +135,10 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
       bankQuery.refresh();
       setLinkNotice({ kind: 'success', text: 'Đã lưu và xác thực tài khoản nhận tiền.' });
     } catch (error) {
-      setLinkNotice({
-        kind: 'error',
-        text: error instanceof ApiError && error.status === 429
-          ? 'Bạn đã gửi mã quá nhiều lần. Vui lòng đợi khoảng 1 phút rồi thử lại.'
-          : error instanceof Error ? error.message : 'Không thể liên kết tài khoản.',
-      });
+      if (error instanceof ApiError && error.status === 429) { setRecipientSendReadyAt(Date.now() + 60_000); setNow(Date.now()); }
+      setLinkNotice({ kind: 'error', text: otpErrorMessage(error) });
     } finally {
+      linkingRef.current = false;
       setLinkBusy(false);
     }
   };
@@ -139,6 +160,8 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
       return;
     }
     if (bankAccount.verificationMethod === 'EMAIL' && !cashoutChallengeId) {
+      if (cashoutSendReadyAt > Date.now()) return;
+      submittingRef.current = true;
       setBusy(true);
       try {
         const idempotencyKey = idempotencyKeyRef.current ?? (idempotencyKeyRef.current = createIdempotencyKey());
@@ -148,10 +171,14 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
         });
         setCashoutChallengeId(result.challengeId);
         setCashoutEmailHint(result.emailHint);
+        setCashoutOtp('');
+        setCashoutSendReadyAt(Date.now() + 60_000);
+        setNow(Date.now());
         setNotice({ kind: 'success', text: `Mã xác nhận đã gửi đến ${result.emailHint}. Nhập đúng mã để gửi yêu cầu đổi điểm.` });
       } catch (error) {
-        setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Không thể gửi mã email.' });
-      } finally { setBusy(false); }
+        if (error instanceof ApiError && error.status === 429) { setCashoutSendReadyAt(Date.now() + 60_000); setNow(Date.now()); }
+        setNotice({ kind: 'error', text: otpErrorMessage(error) });
+      } finally { submittingRef.current = false; setBusy(false); }
       return;
     }
     if (bankAccount.verificationMethod === 'EMAIL' && cashoutChallengeId && !/^\d{6}$/.test(cashoutOtp)) {
@@ -179,7 +206,7 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
       window.dispatchEvent(new Event('bravoforest:wallet-updated'));
       onSubmitted();
     } catch (error) {
-      setNotice({ kind: 'error', text: error instanceof Error ? error.message : 'Không thể gửi yêu cầu lúc này.' });
+      setNotice({ kind: 'error', text: otpErrorMessage(error) });
     } finally {
       submittingRef.current = false;
       setBusy(false);
@@ -239,13 +266,6 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
             <div><span>Chủ tài khoản</span><strong>{bankAccount.accountHolderName}</strong></div>
             <div className="payout-recipient-footer">
               <small>Số dư tiền mô phỏng đã nhận: <strong>{fmtVnd(bankAccount.balanceVnd)}</strong></small>
-              {bankAccount.bankName === 'Family Bank' && (
-                <a className="payout-bank-link" href="/family-bank" target="_blank" rel="noreferrer">
-                  <Landmark size={14} aria-hidden="true" />
-                  <span>Mở Family Bank</span>
-                  <ArrowUpRight size={14} aria-hidden="true" />
-                </a>
-              )}
               {bankAccount.bankName === 'Demo Bank' && (
                 <a className="payout-bank-link" href="/demo-bank" target="_blank" rel="noreferrer">
                   <Landmark size={14} aria-hidden="true" />
@@ -260,20 +280,6 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
             <p className="cashout-helper-copy">
               Mã xác nhận sẽ được gửi đến email bạn đã đăng ký. Xác thực email không xác minh quyền sở hữu tài khoản ngân hàng; chuyển tiền tại đây chỉ là mô phỏng.
             </p>
-
-            {selectedBank === 'Family Bank' && (
-              <div className="cashout-bank-banner">
-                <div>
-                  <strong>Chuyển khoản tự động tức thì qua Family Bank</strong>
-                  <span>Mở cổng Family Bank để xem số tài khoản, số dư và biến động nhận tiền theo thời gian thực.</span>
-                </div>
-                <a className="payout-bank-link" href="/family-bank" target="_blank" rel="noreferrer">
-                  <Landmark size={14} aria-hidden="true" />
-                  <span>Mở Family Bank</span>
-                  <ArrowUpRight size={14} aria-hidden="true" />
-                </a>
-              </div>
-            )}
 
             {selectedBank === 'Demo Bank' && (
               <div className="cashout-bank-banner">
@@ -365,10 +371,9 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
                           setLinkNotice(null);
                         }}
                       >
-                        Đổi thông tin / Gửi lại
+                        Đổi thông tin
                       </button>
                     </div>
-                    <input type="hidden" name="emailOtp" value={recipientOtp} />
                     <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 0 4px' }}>
                       <CodeSlots
                         length={6}
@@ -399,8 +404,8 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
                   Hủy
                 </button>
               )}
-              <button className="cashout-submit" type="submit" disabled={linkBusy}>
-                {linkBusy ? 'Đang xử lý…' : selectedBank === 'Demo Bank' ? 'Liên kết tài khoản' : recipientChallengeId ? 'Xác nhận và lưu' : 'Gửi mã OTP'}
+              <button className="cashout-submit" type="submit" disabled={linkBusy || (selectedBank !== 'Demo Bank' && !recipientChallengeId && recipientWait > 0)}>
+                {linkBusy ? 'Đang xử lý…' : selectedBank === 'Demo Bank' ? 'Liên kết tài khoản' : recipientChallengeId ? 'Xác nhận và lưu' : recipientWait > 0 ? `Gửi lại sau ${recipientWait}s` : 'Gửi mã OTP'}
                 <ArrowRight size={15} aria-hidden="true" />
               </button>
             </div>
@@ -483,6 +488,7 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
                   <button
                     type="button"
                     className="payout-edit"
+                    disabled={busy || cashoutWait > 0}
                     onClick={() => {
                       setCashoutChallengeId('');
                       setCashoutOtp('');
@@ -490,19 +496,18 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
                       idempotencyKeyRef.current = null;
                     }}
                   >
-                    Gửi lại mã
+                    {cashoutWait > 0 ? `Gửi lại sau ${cashoutWait}s` : 'Gửi lại mã'}
                   </button>
                 </div>
-                <input type="hidden" name="emailOtp" value={cashoutOtp} />
                 <div style={{ display: 'flex', justifyContent: 'center', padding: '8px 0 4px' }}>
                   <CodeSlots
                     length={6}
                     value={cashoutOtp}
+                    autoComplete="off"
                     onChange={(code) => {
                       setCashoutOtp(code);
                       if (notice?.kind === 'error') setNotice(null);
                     }}
-                    autoFocus
                     status={notice?.kind === 'error' ? 'error' : cashoutOtp.length === 6 ? 'success' : 'idle'}
                     ariaLabel={`Mã OTP gửi đến ${cashoutEmailHint}`}
                   />
@@ -511,8 +516,8 @@ export function CustomerCashoutPanel({ pointsBalance, onSubmitted }: { pointsBal
             )}
             <label className="cashout-consent"><input name="acceptPolicy" type="checkbox" required /><span>{bankAccount?.bankName === 'Family Bank' ? 'Tôi xác nhận tỷ giá và số tiền dự kiến. Sau khi OTP hợp lệ, hệ thống sẽ trừ điểm và tự động chuyển tiền mô phỏng từ tài khoản nguồn sang Family Bank. Nếu số dư nguồn không đủ, giao dịch sẽ không thực hiện.' : 'Tôi xác nhận tỷ giá và số tiền dự kiến. Điểm sẽ được trừ khi gửi yêu cầu; admin chuyển tiền mô phỏng sau khi duyệt. Nếu yêu cầu bị từ chối hoặc chuyển thất bại, điểm được hoàn lại.'}</span></label>
             {notice && <p className={`cashout-notice ${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}>{notice.text}</p>}
-            <button className="cashout-submit" type="submit" disabled={busy || !bankAccount || !amountVnd || pointsBalance === null || Number(points) > pointsBalance}>
-              {busy ? 'Đang xử lý…' : <>{bankAccount?.verificationMethod === 'EMAIL' ? cashoutChallengeId ? 'Xác nhận đổi điểm' : 'Gửi mã OTP' : 'Hoàn tất đổi điểm'} <ArrowRight size={16} aria-hidden="true" /></>}
+            <button className="cashout-submit" type="submit" disabled={busy || !bankAccount || !amountVnd || pointsBalance === null || Number(points) > pointsBalance || (bankAccount?.verificationMethod === 'EMAIL' && !cashoutChallengeId && cashoutWait > 0)}>
+              {busy ? 'Đang xử lý…' : <>{bankAccount?.verificationMethod === 'EMAIL' ? cashoutChallengeId ? 'Xác nhận đổi điểm' : cashoutWait > 0 ? `Gửi lại sau ${cashoutWait}s` : 'Gửi mã OTP' : 'Hoàn tất đổi điểm'} <ArrowRight size={16} aria-hidden="true" /></>}
             </button>
           </form>
         )}
