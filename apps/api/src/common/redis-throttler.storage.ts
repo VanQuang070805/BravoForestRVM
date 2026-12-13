@@ -9,7 +9,7 @@ if blockedTtl > 0 then
 end
 if blockedTtl == -1 then redis.call('DEL', KEYS[2]) end
 hits = redis.call('INCR', KEYS[1])
-if hits == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+if hits == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 local ttl = redis.call('PTTL', KEYS[1])
 if hits > tonumber(ARGV[2]) then
   redis.call('SET', KEYS[2], '1', 'PX', ARGV[3])
@@ -23,21 +23,30 @@ export class RedisThrottlerStorage implements ThrottlerStorage {
 
   async increment(key: string, ttl: number, limit: number, blockDuration: number, throttlerName: string) {
     const bucket = `bravoforest:throttle:${throttlerName}:${key}`;
-    const values = await this.redis.eval(
-      INCREMENT_SCRIPT,
-      2,
-      bucket,
-      `${bucket}:blocked`,
-      Math.max(1, Math.ceil(ttl)),
-      Math.max(1, Math.floor(limit)),
-      Math.max(1, Math.ceil(blockDuration || ttl)),
-    ) as Array<string | number>;
+    try {
+      const values = await this.redis.eval(
+        INCREMENT_SCRIPT,
+        2,
+        bucket,
+        `${bucket}:blocked`,
+        Math.max(1, Math.ceil(ttl)),
+        Math.max(1, Math.floor(limit)),
+        Math.max(1, Math.ceil(blockDuration || ttl)),
+      ) as Array<string | number>;
 
-    return {
-      totalHits: Number(values[0]),
-      timeToExpire: Math.max(0, Number(values[1])),
-      isBlocked: Number(values[2]) === 1,
-      timeToBlockExpire: Math.max(0, Number(values[3])),
-    };
+      return {
+        totalHits: Number(values[0]),
+        timeToExpire: Math.max(0, Math.ceil(Number(values[1]) / 1000)),
+        isBlocked: Number(values[2]) === 1,
+        timeToBlockExpire: Math.max(0, Math.ceil(Number(values[3]) / 1000)),
+      };
+    } catch {
+      return {
+        totalHits: 1,
+        timeToExpire: Math.max(1, Math.ceil(ttl / 1000)),
+        isBlocked: false,
+        timeToBlockExpire: 0,
+      };
+    }
   }
 }

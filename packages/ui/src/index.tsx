@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode } from 'react';
 
-export function Button({ children, tone = 'dark', className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'dark' | 'lime' | 'light' }) {
-  return <button className={`button button-${tone} ${className}`} {...props}>{children}</button>;
+export function Button({ children, tone = 'dark', className = '', type = 'button', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: 'dark' | 'lime' | 'light' }) {
+  return <button type={type} className={`button button-${tone} ${className}`} {...props}>{children}</button>;
 }
 export function Card({ children, className = '', ...props }: HTMLAttributes<HTMLElement>) { return <section className={`card ${className}`} {...props}>{children}</section>; }
 export function Pill({ children, tone = 'default' }: { children: ReactNode; tone?: 'default' | 'green' | 'amber' | 'red' }) { return <span className={`pill pill-${tone}`}>{children}</span>; }

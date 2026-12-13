@@ -47,14 +47,14 @@ export class AuthController {
   }
 
   private async refreshFor(dto: RefreshDto, request: Request, response: Response, audience: AuthAudience) {
-    const token = dto.refreshToken ?? request.cookies?.[this.cookieName(audience)];
+    const token = dto.refreshToken?.trim() || request.cookies?.[this.cookieName(audience)];
     const tokens = await this.auth.refresh(token, audience);
     this.setRefreshCookie(response, tokens.refreshToken, audience);
     return { accessToken: tokens.accessToken, expiresIn: tokens.expiresIn };
   }
 
   private async logoutFor(dto: RefreshDto, request: Request, response: Response, audience: AuthAudience) {
-    const token = dto.refreshToken ?? request.cookies?.[this.cookieName(audience)];
+    const token = dto.refreshToken?.trim() || request.cookies?.[this.cookieName(audience)];
     try {
       await this.auth.logout(token, audience);
     } finally {
@@ -176,12 +176,14 @@ export class AuthController {
 
   @ApiBearerAuth()
   @Roles('CUSTOMER')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Patch('me')
   update(@Req() request: Request & { user: { sub: string } }, @Body() dto: UpdateProfileDto) {
     return this.auth.updateProfile(request.user.sub, dto);
   }
 
   @ApiBearerAuth()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Patch('password')
   changePassword(@Req() request: Request & { user: { sub: string } }, @Body() dto: ChangePasswordDto) {
     return this.auth.changePassword(request.user.sub, dto);

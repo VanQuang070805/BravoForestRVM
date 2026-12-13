@@ -282,11 +282,11 @@ export function AdminShell({ children }: { children: ReactNode }) {
       })
       .catch(e => {
         if (!active) return;
-        if (e instanceof ApiError && e.status === 403) {
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
           clearAccessToken();
           setCachedAdminUser(undefined);
           setUser(undefined);
-          setAuthError('Tài khoản không có quyền quản trị.');
+          setAuthError(e.status === 403 ? 'Tài khoản không có quyền quản trị.' : 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.');
           return;
         }
         if (!getCachedAdminUser()) {
@@ -1294,6 +1294,15 @@ function DataPage({ route }: { route: string }) {
               ] : [])
             ])}
           />
+          {totalPages > 1 && (
+            <div className="admin-pagination">
+              <span>Trang {page} / {totalPages} ({total.toLocaleString('vi-VN')} bản ghi)</span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1 || result.loading}>Trước</button>
+                <button type="button" onClick={() => setPage((p) => Math.min(totalPages, p + 1))} disabled={page >= totalPages || result.loading}>Tiếp</button>
+              </div>
+            </div>
+          )}
         </ApiMessage>
       </div>
     </>

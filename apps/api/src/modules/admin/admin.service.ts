@@ -57,14 +57,16 @@ export class AdminService {
 
   async createUser(dto: CreateAdminUserDto, actorId: string) {
     const passwordHash = await hash(dto.password, 12);
+    const normalizedPhone = dto.phone?.trim() || null;
+    const normalizedEmail = dto.email.trim().toLowerCase();
     return this.db.transaction(async (manager) => {
       const [role] = await manager.query('SELECT role_id FROM roles WHERE role_name=?', [dto.role]);
       if (!role) throw new BadRequestException('Unknown role');
-      const [existing] = await manager.query('SELECT user_id FROM users WHERE LOWER(email)=LOWER(?) OR (? IS NOT NULL AND phone=?)', [dto.email, dto.phone ?? null, dto.phone ?? null]);
+      const [existing] = await manager.query('SELECT user_id FROM users WHERE email=? OR (? IS NOT NULL AND phone=?)', [normalizedEmail, normalizedPhone, normalizedPhone]);
       if (existing) throw new ConflictException('Email or phone already exists');
       const result = await manager.query(
         'INSERT INTO users(role_id,full_name,email,phone,password_hash) VALUES(?,?,?,?,?)',
-        [role.role_id, dto.fullName.trim(), dto.email.toLowerCase(), dto.phone ?? null, passwordHash],
+        [role.role_id, dto.fullName.trim(), normalizedEmail, normalizedPhone, passwordHash],
       );
       await manager.query("INSERT INTO wallets(user_id,status) VALUES(?,'ACTIVE')", [result.insertId]);
       await this.audit(manager, actorId, 'CREATE_USER', 'USER', result.insertId, { role: dto.role });
@@ -86,7 +88,7 @@ export class AdminService {
         }
         const [role] = await manager.query('SELECT role_id FROM roles WHERE role_name=?', [dto.role]);
         if (!role) throw new BadRequestException('Unknown role');
-        await manager.query('UPDATE users SET role_id=? WHERE user_id=?', [role.role_id, id]);
+        await manager.query('UPDATE users SET role_id=?,credential_version=credential_version+1 WHERE user_id=?', [role.role_id, id]);
       }
       if (dto.fullName !== undefined) await manager.query('UPDATE users SET full_name=? WHERE user_id=?', [dto.fullName.trim(), id]);
       if (dto.phone !== undefined) {
@@ -103,13 +105,15 @@ export class AdminService {
 
   async setUser(id: string, status: string, actorId: string, ip?: string) {
     if (!['ACTIVE', 'LOCKED', 'DELETED'].includes(status)) throw new BadRequestException('Invalid user status');
-    if (id === actorId && status !== 'ACTIVE') throw new ConflictException('You cannot disable your own admin account');
     return this.db.transaction(async (manager) => {
       const [user] = await manager.query(
         `SELECT u.user_id,u.status,r.role_name FROM users u JOIN roles r ON r.role_id=u.role_id WHERE u.user_id=? FOR UPDATE`,
         [id],
       );
       if (!user) throw new NotFoundException('User not found');
+      if (String(user.user_id) === String(actorId) && status !== 'ACTIVE') {
+        throw new ConflictException('You cannot disable your own admin account');
+      }
       if (user.role_name === 'ADMIN' && status === 'DELETED') {
         throw new ConflictException('Admin accounts cannot be deleted');
       }
@@ -119,8 +123,13 @@ export class AdminService {
         );
         if (activeAdmins.length <= 1) throw new ConflictException('The last active admin account cannot be locked');
       }
-      await manager.query('UPDATE users SET status=?,deleted_at=IF(?=\'DELETED\',NOW(),NULL) WHERE user_id=?', [status, status, id]);
-      await this.audit(manager, actorId, 'SET_USER_STATUS', 'USER', id, { status }, ip);
+      await manager.query(
+        `UPDATE users SET status=?,deleted_at=IF(?='DELETED',NOW(),NULL),
+          credential_version=IF(?<>'ACTIVE',credential_version+1,credential_version)
+         WHERE user_id=?`,
+        [status, status, status, user.user_id],
+      );
+      await this.audit(manager, actorId, 'SET_USER_STATUS', 'USER', user.user_id, { status }, ip);
       return { ok: true };
     });
   }
@@ -167,14 +176,14 @@ export class AdminService {
          WHERE txn_type='EARN'
            AND created_at >= CURDATE() - INTERVAL 29 DAY
            AND created_at < CURDATE() + INTERVAL 1 DAY
-         GROUP BY DATE(created_at) ORDER BY day`,
+         GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d') ORDER BY day`,
       ),
       this.db.query(
         `SELECT DATE_FORMAT(started_at, '%Y-%m-%d') day, COUNT(*) sessions_count
          FROM recycling_sessions
          WHERE started_at >= CURDATE() - INTERVAL 29 DAY
            AND started_at < CURDATE() + INTERVAL 1 DAY
-         GROUP BY DATE(started_at)
+         GROUP BY DATE_FORMAT(started_at, '%Y-%m-%d')
          ORDER BY day`,
       ),
       this.db.query(
@@ -267,20 +276,15 @@ export class AdminService {
 
   maintenanceList(machineId?: number, search = '', type = '', page = '1', pageSize = '20') {
     const paging = pageOptions(page, pageSize);
-    const term = `%${search.trim().slice(0, 100)}%`;
-    const params = [machineId ?? null, machineId ?? null, term, term, term, type, type];
+    const term = `%${search.trim().slice(0, 100).replace(/[\\%_]/g, '\\$&')}%`;
     const base = `FROM maintenance_logs ml JOIN users u ON u.user_id=ml.performed_by
                   JOIN machines m ON m.machine_id=ml.machine_id
                   WHERE (? IS NULL OR ml.machine_id=?)
-                    AND (ml.machine_id LIKE ? OR m.machine_code LIKE ? OR u.full_name LIKE ? OR ml.description LIKE ?)
+                    AND (CAST(ml.machine_id AS CHAR) LIKE ? ESCAPE '\\\\' OR m.machine_code LIKE ? ESCAPE '\\\\' OR u.full_name LIKE ? ESCAPE '\\\\' OR ml.description LIKE ? ESCAPE '\\\\')
                     AND (?='' OR ml.maintenance_type=?)`;
     return pagedQuery(
       this.db,
-      `SELECT ml.*,u.full_name,m.machine_code FROM maintenance_logs ml
-       JOIN users u ON u.user_id=ml.performed_by JOIN machines m ON m.machine_id=ml.machine_id
-       WHERE (? IS NULL OR ml.machine_id=?)
-         AND (CAST(ml.machine_id AS CHAR) LIKE ? OR m.machine_code LIKE ? OR u.full_name LIKE ? OR ml.description LIKE ?)
-         AND (?='' OR ml.maintenance_type=?) ORDER BY ml.performed_at DESC`,
+      `SELECT ml.*,u.full_name,m.machine_code ${base} ORDER BY ml.performed_at DESC`,
       `SELECT COUNT(*) total ${base}`,
       [machineId ?? null, machineId ?? null, term, term, term, term, type, type],
       paging,
@@ -309,7 +313,7 @@ export class AdminService {
     return this.db.transaction(async (manager) => {
       await manager.query(
         `INSERT INTO system_settings(setting_key,setting_value,description,updated_by) VALUES(?,?,?,?)
-         ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value),description=VALUES(description),updated_by=VALUES(updated_by)`,
+         ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value),description=COALESCE(VALUES(description),description),updated_by=VALUES(updated_by)`,
         [key, value, description ?? null, userId],
       );
       await this.audit(manager, userId, 'UPDATE_SETTING', 'SYSTEM_SETTING', undefined, { key });
@@ -404,6 +408,9 @@ export class AdminService {
   }
 
   async createVoucher(dto: VoucherDto, actorId: string) {
+    if (dto.availableFrom && dto.availableTo && new Date(dto.availableTo) <= new Date(dto.availableFrom)) {
+      throw new BadRequestException('availableTo must be after availableFrom');
+    }
     return this.db.transaction(async (manager) => {
       const [partner] = await manager.query("SELECT partner_id FROM partners WHERE partner_id=? AND status='ACTIVE' FOR UPDATE", [dto.partnerId]);
       const [category] = await manager.query('SELECT category_id FROM voucher_categories WHERE category_id=?', [dto.categoryId]);
@@ -522,10 +529,14 @@ export class AdminService {
 
   async markRedemptionUsed(id: string, actorId: string) {
     return this.db.transaction(async (manager) => {
-      const [redemption] = await manager.query('SELECT status FROM redemptions WHERE redemption_id=? FOR UPDATE', [id]);
+      const [redemption] = await manager.query(
+        'SELECT status,(expires_at IS NOT NULL AND expires_at < NOW()) AS expired FROM redemptions WHERE redemption_id=? FOR UPDATE',
+        [id],
+      );
       if (!redemption) throw new NotFoundException('Redemption not found');
       if (redemption.status === 'USED') return { ok: true, idempotent: true };
       if (redemption.status !== 'ISSUED') throw new ConflictException('Only issued vouchers can be marked as used');
+      if (Number(redemption.expired) === 1) throw new ConflictException('Voucher has expired');
       await manager.query("UPDATE redemptions SET status='USED',used_at=NOW() WHERE redemption_id=?", [id]);
       await this.audit(manager, actorId, 'MARK_REDEMPTION_USED', 'REDEMPTION', id);
       return { ok: true, idempotent: false };

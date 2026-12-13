@@ -21,7 +21,8 @@ export class CashoutsController {
   verifyRecipientOtp(@Req() req: any, @Body() dto: VerifyRecipientOtpDto) { return this.service.verifyRecipientOtp(req.user.sub, dto); }
   @Post('cashouts/send-otp') @Throttle({ default: { limit: 3, ttl: 60_000 } })
   sendCashoutOtp(@Req() req: any, @Body() dto: CashoutOtpRequestDto) { return this.service.sendCashoutOtp(req.user.sub, dto); }
-  @Post('mock-bank/flow') bankFlow(@Req() req: any, @Body() dto: BankFlowDto) { return this.service.createBankFlow(req.user.sub, dto); }
+  @Post('mock-bank/flow') @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  bankFlow(@Req() req: any, @Body() dto: BankFlowDto) { return this.service.createBankFlow(req.user.sub, dto); }
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('mock-bank/link') linkMockBank(@Req() req: any, @Body() dto: LinkMockBankDto) {
     return this.service.linkMockBank(req.user.sub, dto);

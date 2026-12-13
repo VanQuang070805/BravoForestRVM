@@ -93,7 +93,11 @@ export function AdminTrainingPointsPage() {
       if (status) params.set('status', status);
       const data = await apiGet<{ items?: Row[]; limited?: boolean }>(`/admin/training-points/export?${params.toString()}`);
       const rows = Array.isArray(data.items) ? data.items : [];
-      const csvCell = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+      const csvCell = (value: unknown) => {
+        const raw = String(value ?? '');
+        const safe = /^[\s]*[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+        return `"${safe.replace(/"/g, '""')}"`;
+      };
       const headers = ['Mã yêu cầu', 'Họ tên sinh viên', 'Mã sinh viên', 'Mã môn học', 'Điểm BravoForest', 'Điểm chuyên cần', 'Tên tài khoản', 'Email', 'Ngày gửi'];
       const csvDate = (value: unknown) => value
         ? new Date(String(value)).toLocaleString('vi-VN', {
@@ -119,17 +123,18 @@ export function AdminTrainingPointsPage() {
     finally { setExportBusy(false); }
   };
   const mutate = async (event: FormEvent<HTMLFormElement>, action: 'approve' | 'reject' | 'complete' | 'failed') => {
-    event.preventDefault(); if (!selected) return; setNotice(null);
+    event.preventDefault(); if (!selected || detailBusy) return; setDetailBusy(true); setNotice(null);
     const form = new FormData(event.currentTarget);
     try {
-      const base = `/admin/training-points/${selected.trainingRedemptionId}`;
+      const base = `/admin/training-points/${encodeURIComponent(String(selected.trainingRedemptionId))}`;
       if (action === 'approve') await apiPost(`${base}/approve`);
-      if (action === 'reject') await apiPost(`${base}/reject`, { reason: form.get('reason') });
-      if (action === 'complete') await apiPost(`${base}/complete`, { completionReference: form.get('completionReference') });
-      if (action === 'failed') await apiPost(`${base}/failed`, { reason: form.get('failureReason') });
+      if (action === 'reject') await apiPost(`${base}/reject`, { reason: String(form.get('reason') ?? '').trim() });
+      if (action === 'complete') await apiPost(`${base}/complete`, { completionReference: String(form.get('completionReference') ?? '').trim() });
+      if (action === 'failed') await apiPost(`${base}/failed`, { reason: String(form.get('failureReason') ?? '').trim() });
       setNotice({ type: 'success', text: action === 'complete' ? 'Đã ghi nhận hoàn tất điểm chuyên cần.' : action === 'approve' ? 'Đã duyệt yêu cầu.' : 'Đã cập nhật và hoàn điểm BravoForest.' });
       requestsQuery.refresh(); await fetchDetail(String(selected.trainingRedemptionId));
     } catch (error) { setNotice({ type: 'error', text: error instanceof Error ? error.message : 'Không thể cập nhật yêu cầu.' }); }
+    finally { setDetailBusy(false); }
   };
 
   return <div className="admin-cashout-page">

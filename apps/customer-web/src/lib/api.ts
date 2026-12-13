@@ -16,6 +16,11 @@ const noRefreshPaths = new Set([
   '/auth/customer/logout',
 ]);
 let accessToken: string | null = null;
+let inFlightRefresh: Promise<string> | null = null;
+
+function isNoRefreshPath(path: string) {
+  return noRefreshPaths.has(path) || path.startsWith('/family-bank/') || path.startsWith('/demo-bank/');
+}
 
 function apiBase() {
   if (!configuredBase) return undefined;
@@ -92,6 +97,7 @@ function saveToken(value?: string) {
   if (typeof window === 'undefined') return;
   accessToken = value ?? null;
   removeStored(tokenKey);
+  if (value) clearSignedOut();
 }
 
 function isSignedOut() {
@@ -113,11 +119,27 @@ function refreshWithCookie() {
   }).then((response) => decode<{ accessToken: string }>(response));
 }
 
-function refreshAccessToken() {
-  if (typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request(refreshLockName, refreshWithCookie);
-  }
-  return refreshWithCookie();
+async function performRefresh(staleToken: string | null): Promise<string> {
+  if (isSignedOut()) throw new ApiError('Phiên đăng nhập đã kết thúc.', 401);
+  if (accessToken && accessToken !== staleToken) return accessToken;
+  const auth = await refreshWithCookie();
+  if (isSignedOut()) throw new ApiError('Phiên đăng nhập đã kết thúc.', 401);
+  saveToken(auth.accessToken);
+  return auth.accessToken;
+}
+
+function refreshAccessToken(staleToken: string | null): Promise<string> {
+  if (inFlightRefresh) return inFlightRefresh;
+  const pending: Promise<string> = (async () => {
+    if (typeof navigator !== 'undefined' && navigator.locks) {
+      return await navigator.locks.request(refreshLockName, () => performRefresh(staleToken));
+    }
+    return await performRefresh(staleToken);
+  })().finally(() => {
+    inFlightRefresh = null;
+  });
+  inFlightRefresh = pending;
+  return pending;
 }
 
 async function decode<T>(response: Response): Promise<T> {
@@ -153,15 +175,16 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true): P
     cache: 'no-store',
   }, method === 'GET' || method === 'HEAD');
 
-  if (response.status === 401 && retry && !noRefreshPaths.has(path) && !isSignedOut()) {
+  if (response.status === 401 && retry && !isNoRefreshPath(path) && !isSignedOut()) {
     try {
-      const auth = await refreshAccessToken();
-      if (isSignedOut()) throw new ApiError('Phiên đăng nhập đã kết thúc.', 401);
-      saveToken(auth.accessToken);
+      await refreshAccessToken(current);
       return request<T>(path, init, false);
-    } catch {
-      markSignedOut();
-      throw new ApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 401);
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        markSignedOut();
+        throw new ApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 401);
+      }
+      throw error;
     }
   }
 

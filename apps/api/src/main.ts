@@ -10,11 +10,13 @@ import { AppModule } from './app.module';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
   app.useLogger(new Logger('BravoForestApi'));
-  app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
+  const trustProxyRaw = Number(process.env.TRUST_PROXY ?? 1);
+  app.set('trust proxy', Number.isInteger(trustProxyRaw) && trustProxyRaw >= 0 && trustProxyRaw <= 5 ? trustProxyRaw : 0);
   app.use(helmet());
   app.use(cookieParser());
 
-  const origins = (process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://localhost:3001,http://localhost:3002')
+  const defaultDevOrigins = process.env.NODE_ENV === 'production' ? '' : 'http://localhost:3000,http://localhost:3001,http://localhost:3002';
+  const origins = (process.env.CORS_ORIGINS ?? defaultDevOrigins)
     .split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
@@ -35,7 +37,8 @@ async function bootstrap() {
       return false;
     }
   };
-  const isOriginAllowed = (origin?: string) => !origin || origins.includes(origin) || isDevelopmentLanOrigin(origin);
+  const isExplicitOriginAllowed = (origin?: string) => Boolean(origin && (origins.includes(origin) || isDevelopmentLanOrigin(origin)));
+  const isOriginAllowed = (origin?: string) => !origin || isExplicitOriginAllowed(origin);
   const cors: CorsOptions = {
     origin: (origin, callback) => callback(null, isOriginAllowed(origin)),
     credentials: true,
@@ -43,17 +46,19 @@ async function bootstrap() {
   };
   app.enableCors(cors);
 
-  // Refresh and logout can authenticate with the HttpOnly cookie, so reject a cross-origin browser request.
+  // Refresh and logout can authenticate with the HttpOnly cookie, so reject cross-origin or missing-origin browser requests.
+  const refreshOrLogoutPattern = /^\/api\/v1\/auth(?:\/(?:customer|admin))?\/(?:refresh|logout)$/;
   app.use((request: any, response: any, next: () => void) => {
-    const usesRefreshCookie = request.path.endsWith('/refresh') || request.path.endsWith('/logout');
+    const normalizedPath = String(request.path ?? '').replace(/\/+$/, '').toLowerCase();
+    const usesRefreshCookie = refreshOrLogoutPattern.test(normalizedPath);
     const hasRefreshCookie = Boolean(
       request.cookies?.bf_customer_refresh_token || request.cookies?.bf_admin_refresh_token || request.cookies?.refresh_token,
     );
     const origin = request.headers.origin;
-    if (usesRefreshCookie && request.method === 'POST' && hasRefreshCookie && !isOriginAllowed(origin)) {
+    if (usesRefreshCookie && request.method === 'POST' && hasRefreshCookie && !isExplicitOriginAllowed(origin)) {
       return response.status(403).json({ message: 'Origin rejected' });
     }
-    if (usesRefreshCookie && request.method === 'POST' && origin && !isOriginAllowed(origin)) {
+    if (usesRefreshCookie && request.method === 'POST' && origin && !isExplicitOriginAllowed(origin)) {
       return response.status(403).json({ message: 'Origin rejected' });
     }
     next();

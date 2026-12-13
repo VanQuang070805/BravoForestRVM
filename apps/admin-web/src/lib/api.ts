@@ -16,6 +16,7 @@ const noRefreshPaths = new Set([
   '/auth/admin/logout',
 ]);
 let accessToken: string | null = null;
+let inFlightRefresh: Promise<string> | null = null;
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) {
@@ -25,9 +26,7 @@ export class ApiError extends Error {
 
 function token() {
   if (typeof window === 'undefined') return null;
-  if (!accessToken) {
-    accessToken = readStored(tokenKey);
-  }
+  removeStored(tokenKey);
   return accessToken;
 }
 
@@ -58,11 +57,8 @@ function writeStored(key: string, value: string) {
 function saveToken(value?: string) {
   if (typeof window === 'undefined') return;
   accessToken = value ?? null;
-  if (value) {
-    writeStored(tokenKey, value);
-  } else {
-    removeStored(tokenKey);
-  }
+  removeStored(tokenKey);
+  if (value) clearSignedOut();
 }
 
 export function getCachedAdminUser<T = any>(): T | undefined {
@@ -219,16 +215,33 @@ function refreshWithCookie() {
   }).then((response) => decode<{ accessToken: string }>(response));
 }
 
-function refreshAccessToken() {
-  if (typeof navigator !== 'undefined' && navigator.locks) {
-    return navigator.locks.request(refreshLockName, refreshWithCookie);
-  }
-  return refreshWithCookie();
+async function performRefresh(staleToken: string | null): Promise<string> {
+  if (isSignedOut()) throw new ApiError('Phiên đăng nhập đã kết thúc.', 401);
+  if (accessToken && accessToken !== staleToken) return accessToken;
+  const auth = await refreshWithCookie();
+  if (isSignedOut()) throw new ApiError('Phiên đăng nhập đã kết thúc.', 401);
+  saveToken(auth.accessToken);
+  return auth.accessToken;
+}
+
+function refreshAccessToken(staleToken: string | null): Promise<string> {
+  if (inFlightRefresh) return inFlightRefresh;
+  const pending: Promise<string> = (async () => {
+    if (typeof navigator !== 'undefined' && navigator.locks) {
+      return await navigator.locks.request(refreshLockName, () => performRefresh(staleToken));
+    }
+    return await performRefresh(staleToken);
+  })().finally(() => {
+    inFlightRefresh = null;
+  });
+  inFlightRefresh = pending;
+  return pending;
 }
 
 export function markSignedOut() {
   if (typeof window !== 'undefined') {
     saveToken();
+    setCachedAdminUser(undefined);
     writeStored(signedOutKey, '1');
   }
 }
@@ -271,13 +284,14 @@ async function request<T>(path: string, init: RequestInit = {}, retry = true): P
 
   if (response.status === 401 && retry && !noRefreshPaths.has(path) && !isSignedOut()) {
     try {
-      const auth = await refreshAccessToken();
-      if (isSignedOut()) throw new ApiError('Phiên đăng nhập đã kết thúc.', 401);
-      saveToken(auth.accessToken);
+      await refreshAccessToken(current);
       return request<T>(path, init, false);
-    } catch {
-      markSignedOut();
-      throw new ApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 401);
+    } catch (error) {
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+        markSignedOut();
+        throw new ApiError('Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.', 401);
+      }
+      throw error;
     }
   }
 

@@ -45,6 +45,14 @@ export function CustomerTrainingPointsPanel({ pointsBalance, onSubmitted }: { po
       ? (value / pointsPerStep) * trainingPointsPerStep : 0;
   }, [points, pointsPerStep, trainingPointsPerStep]);
 
+  const quickPointOptions = useMemo(() => {
+    const min = Number(policy?.minPoints || 0);
+    const max = Math.min(Number(policy?.maxPointsPerRequest || 0), pointsBalance ?? 0);
+    if (!pointsPerStep || max < min) return [];
+    const presets = [100, 500, 1000, 2000, 5000];
+    return presets.filter((value) => value >= min && value <= max && value % pointsPerStep === 0).slice(0, 5);
+  }, [policy?.minPoints, policy?.maxPointsPerRequest, pointsBalance, pointsPerStep]);
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (submittingRef.current) return;
@@ -68,9 +76,9 @@ export function CustomerTrainingPointsPanel({ pointsBalance, onSubmitted }: { po
         points: numericPoints,
         policyVersion: policy.version,
         idempotencyKey: idempotencyKeyRef.current ?? (idempotencyKeyRef.current = createIdempotencyKey()),
-        studentName: form.get('studentName'),
-        studentCode: form.get('studentCode'),
-        courseCode: form.get('courseCode'),
+        studentName: String(form.get('studentName') ?? '').trim(),
+        studentCode: String(form.get('studentCode') ?? '').trim(),
+        courseCode: String(form.get('courseCode') ?? '').trim(),
         currentPassword: form.get('currentPassword'),
       });
       setNotice({ kind: 'success', text: 'Đã đổi điểm và yêu cầu được duyệt tự động. Nhà trường sẽ tiếp tục ghi nhận điểm chuyên cần.' });
@@ -112,7 +120,28 @@ export function CustomerTrainingPointsPanel({ pointsBalance, onSubmitted }: { po
             if (target instanceof HTMLInputElement && ['points', 'studentName', 'studentCode', 'courseCode'].includes(target.name)) idempotencyKeyRef.current = null;
           }}>
             <div className="cashout-rate-line"><span>Tỷ lệ hiện tại</span><strong>{fmtNumber(policy.pointsPerStep!)} điểm <ArrowRight size={14} aria-hidden="true" /> {fmtTraining(policy.trainingPointsPerStep!)} điểm chuyên cần</strong></div>
-            <label className="cashout-field"><span>Số điểm BravoForest muốn đổi</span><input name="points" type="number" inputMode="numeric" required min={policy.minPoints!} max={Math.min(Number(policy.maxPointsPerRequest), pointsBalance ?? 0)} step={pointsPerStep} value={points} onChange={(event) => setPoints(event.target.value)} placeholder={`Tối thiểu ${fmtNumber(policy.minPoints!)} điểm`} /><small>Tối đa {fmtNumber(policy.maxPointsPerRequest!)} điểm/lần · {fmtNumber(policy.maxPointsPerDay!)} điểm/ngày</small></label>
+            <label className="cashout-field">
+              <span>Số điểm BravoForest muốn đổi</span>
+              <input name="points" type="number" inputMode="numeric" required min={policy.minPoints!} max={Math.max(Number(policy.minPoints), Math.min(Number(policy.maxPointsPerRequest), pointsBalance ?? 0))} step={pointsPerStep} value={points} onChange={(event) => setPoints(event.target.value)} placeholder={`Tối thiểu ${fmtNumber(policy.minPoints!)} điểm`} />
+              {quickPointOptions.length > 0 && (
+                <div className="cashout-quick-picks" role="group" aria-label="Chọn nhanh số điểm">
+                  {quickPointOptions.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      className={`cashout-chip ${Number(points) === option ? 'is-active' : ''}`}
+                      onClick={() => {
+                        setPoints(String(option));
+                        idempotencyKeyRef.current = null;
+                      }}
+                    >
+                      {fmtNumber(option)} điểm
+                    </button>
+                  ))}
+                </div>
+              )}
+              <small>Tối đa {fmtNumber(policy.maxPointsPerRequest!)} điểm/lần · {fmtNumber(policy.maxPointsPerDay!)} điểm/ngày</small>
+            </label>
             <div className="cashout-preview" aria-live="polite"><span>Điểm chuyên cần dự kiến</span><strong>{trainingPoints > 0 ? fmtTraining(trainingPoints) : '—'}</strong><small>Kết quả hỗ trợ tối đa 4 chữ số thập phân.</small></div>
             <label className="cashout-field"><span>Họ và tên sinh viên</span><input name="studentName" required minLength={2} maxLength={120} autoComplete="name" placeholder="Nguyễn Văn An" /></label>
             <div className="cashout-field-grid">

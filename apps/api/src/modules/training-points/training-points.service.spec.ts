@@ -33,7 +33,7 @@ describe('training-point CSV export', () => {
     expect(result.exportedAt).toBeTruthy();
     expect(db.query.mock.calls[0][0]).toContain('LIMIT 50000');
     expect(db.query.mock.calls[0][1]).toEqual([
-      '%PH12345%', '%PH12345%', '%PH12345%', '%PH12345%', '%PH12345%', 'APPROVED', 'APPROVED',
+      'PH12345', '%PH12345%', '%PH12345%', '%PH12345%', '%PH12345%', '%PH12345%', '%PH12345%', 'APPROVED', 'APPROVED',
     ]);
     expect(db.query.mock.calls[1][1][1]).toBe('EXPORT_TRAINING_POINTS_CSV');
   });

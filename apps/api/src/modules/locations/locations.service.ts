@@ -4,7 +4,7 @@ import { DataSource } from 'typeorm';
 import { REDIS } from '../../common/redis.module';
 import { invalidateRedisJsonCache } from '../../common/redis-json-cache';
 import { UpdateLocationDto } from './locations.dto';
-import { pageOptions, pagedQuery } from '../../common/pagination';
+import { escapeLike, pageOptions, pagedQuery } from '../../common/pagination';
 
 @Injectable()
 export class LocationsService {
@@ -13,19 +13,25 @@ export class LocationsService {
   list(search = '', city = '', isActive = '', page = '1', pageSize = '20') {
     const paging = pageOptions(page, pageSize);
     const trimmedSearch = search.trim().slice(0, 100);
-    const term = `%${trimmedSearch}%`;
-    const params = [trimmedSearch ? 1 : 0, term, term, term, term, term, city, city, isActive, isActive === '1' ? 1 : 0];
+    const term = `%${escapeLike(trimmedSearch)}%`;
+    const normalizedActive = isActive.trim().toLowerCase();
+    const activeFilter = normalizedActive === '1' || normalizedActive === 'true'
+      ? 1
+      : normalizedActive === '0' || normalizedActive === 'false'
+        ? 0
+        : null;
+    const params = [trimmedSearch ? 1 : 0, term, term, term, term, term, city, city, activeFilter, activeFilter];
     return pagedQuery(
       this.db,
       `SELECT l.*,COUNT(md.deployment_id) active_machines
        FROM machine_locations l
        LEFT JOIN machine_deployments md ON md.location_id=l.location_id AND md.removed_at IS NULL
-       WHERE (?=0 OR l.name LIKE ? OR l.address LIKE ? OR l.ward LIKE ? OR l.district LIKE ? OR l.city LIKE ?)
-         AND (?='' OR l.city=?) AND (?='' OR l.is_active=?)
+       WHERE (?=0 OR l.name LIKE ? ESCAPE '\\\\' OR l.address LIKE ? ESCAPE '\\\\' OR l.ward LIKE ? ESCAPE '\\\\' OR l.district LIKE ? ESCAPE '\\\\' OR l.city LIKE ? ESCAPE '\\\\')
+         AND (?='' OR l.city=?) AND (? IS NULL OR l.is_active=?)
        GROUP BY l.location_id ORDER BY l.name`,
       `SELECT COUNT(*) total FROM machine_locations l
-       WHERE (?=0 OR l.name LIKE ? OR l.address LIKE ? OR l.ward LIKE ? OR l.district LIKE ? OR l.city LIKE ?)
-         AND (?='' OR l.city=?) AND (?='' OR l.is_active=?)`,
+       WHERE (?=0 OR l.name LIKE ? ESCAPE '\\\\' OR l.address LIKE ? ESCAPE '\\\\' OR l.ward LIKE ? ESCAPE '\\\\' OR l.district LIKE ? ESCAPE '\\\\' OR l.city LIKE ? ESCAPE '\\\\')
+         AND (?='' OR l.city=?) AND (? IS NULL OR l.is_active=?)`,
       params,
       paging,
     );
@@ -115,6 +121,12 @@ export class LocationsService {
         [machineId],
       );
       if (!deployment) throw new NotFoundException('No active deployment');
+      const [activeSession] = await manager.query(
+        `SELECT session_id FROM recycling_sessions
+         WHERE deployment_id=? AND status IN ('WAITING_LOGIN','DEPOSITING','PROCESSING') LIMIT 1 FOR UPDATE`,
+        [deployment.deployment_id],
+      );
+      if (activeSession) throw new ConflictException('Machine has an active recycling session');
       await manager.query('UPDATE machine_deployments SET removed_at=NOW() WHERE deployment_id=?', [deployment.deployment_id]);
       await manager.query("INSERT INTO audit_logs(user_id,action,entity_type,entity_id) VALUES(?,'UNDEPLOY_MACHINE','MACHINE',?)", [userId, machineId]);
       return { ok: true };

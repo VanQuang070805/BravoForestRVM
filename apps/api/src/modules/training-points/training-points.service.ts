@@ -1,11 +1,12 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { compare } from 'bcrypt';
 import { DataSource, EntityManager } from 'typeorm';
-import { pageOptions, pagedQuery } from '../../common/pagination';
+import { escapeLike, pageOptions, pagedQuery } from '../../common/pagination';
 import { SubmitTrainingPointDto, UpdateTrainingPointPolicyDto } from './training-points.dto';
 
 const statuses = ['PENDING_REVIEW', 'APPROVED', 'COMPLETED', 'REJECTED', 'FAILED'];
 const DECIMAL_SCALE = 10_000;
+const MAX_TRAINING_POINT_UNITS = 99_999_999_999_999; // Matches DECIMAL(14,4) max 9999999999.9999
 
 type Policy = {
   enabled: number | boolean;
@@ -21,9 +22,10 @@ type Policy = {
 export class TrainingPointsService {
   constructor(private readonly db: DataSource) {}
 
-  private async policyRow(manager?: EntityManager, lock = false): Promise<Policy | undefined> {
+  private async policyRow(manager?: EntityManager, lockMode: false | 'update' | 'share' = false): Promise<Policy | undefined> {
+    const suffix = lockMode === 'update' ? ' FOR UPDATE' : lockMode === 'share' ? ' LOCK IN SHARE MODE' : '';
     const [row] = await (manager ?? this.db).query(
-      `SELECT * FROM training_point_policy WHERE policy_id=1${lock ? ' FOR UPDATE' : ''}`,
+      `SELECT * FROM training_point_policy WHERE policy_id=1${suffix}`,
     );
     return row;
   }
@@ -49,7 +51,7 @@ export class TrainingPointsService {
 
   async updatePolicy(dto: UpdateTrainingPointPolicyDto, actorId: string, ip?: string) {
     return this.db.transaction(async (manager) => {
-      const current = await this.policyRow(manager, true);
+      const current = await this.policyRow(manager, 'update');
       if (!current) throw new NotFoundException('Training-point policy is not installed. Apply the database migration first.');
       const integerValue = (incoming: number | null | undefined, stored: number | string | null) =>
         incoming === undefined ? (stored === null ? null : Number(stored)) : incoming;
@@ -78,6 +80,10 @@ export class TrainingPointsService {
         }
         if (maximum < minimum || daily < maximum) {
           throw new BadRequestException('Hạn mức ngày phải lớn hơn hoặc bằng hạn mức lần, và hạn mức lần phải lớn hơn hoặc bằng mức tối thiểu.');
+        }
+        const maxAmountUnits = (maximum / step) * Math.round(Number(next.trainingPointsPerStep) * DECIMAL_SCALE);
+        if (!Number.isSafeInteger(maxAmountUnits) || maxAmountUnits > MAX_TRAINING_POINT_UNITS) {
+          throw new BadRequestException('Số điểm chuyên cần quy đổi tối đa vượt giới hạn hệ thống hỗ trợ.');
         }
       }
       await manager.query(
@@ -123,7 +129,7 @@ export class TrainingPointsService {
         );
         if (existing) return this.idempotent(existing, userId);
 
-        const policy = await this.policyRow(manager, true);
+        const policy = await this.policyRow(manager, 'share');
         if (!policy || Number(policy.enabled) !== 1) throw new ConflictException('Tính năng đổi điểm chuyên cần đang tạm dừng.');
         if (!this.policyDto(policy).configured) throw new ConflictException('Chính sách đổi điểm chuyên cần chưa được cấu hình đầy đủ.');
         if (dto.policyVersion !== Number(policy.version)) throw new ConflictException('Chính sách vừa thay đổi. Vui lòng tải lại trang và kiểm tra tỷ lệ mới.');
@@ -148,7 +154,9 @@ export class TrainingPointsService {
 
         const rateUnits = Math.round(Number(policy.training_points_per_step) * DECIMAL_SCALE);
         const amountUnits = (dto.points / step) * rateUnits;
-        if (!Number.isSafeInteger(amountUnits) || amountUnits <= 0) throw new BadRequestException('Số điểm chuyên cần vượt giới hạn hỗ trợ.');
+        if (!Number.isSafeInteger(amountUnits) || amountUnits <= 0 || amountUnits > MAX_TRAINING_POINT_UNITS) {
+          throw new BadRequestException('Số điểm chuyên cần vượt giới hạn hỗ trợ.');
+        }
         const trainingPoints = (amountUnits / DECIMAL_SCALE).toFixed(4);
         const inserted = await manager.query(
           `INSERT INTO training_point_requests(wallet_id,user_id,points,training_points,points_per_step,
@@ -168,11 +176,13 @@ export class TrainingPointsService {
         return { trainingRedemptionId: id, points: dto.points, trainingPoints, status: 'APPROVED', idempotent: false };
       });
     } catch (error) {
-      const [existing] = await this.db.query(
-        `SELECT training_redemption_id,user_id,points,training_points,status FROM training_point_requests WHERE idempotency_key=?`,
-        [dto.idempotencyKey],
-      );
-      if (existing) return this.idempotent(existing, userId);
+      if (typeof error === 'object' && error !== null && 'code' in error && (error as { code: string }).code === 'ER_DUP_ENTRY') {
+        const [existing] = await this.db.query(
+          `SELECT training_redemption_id,user_id,points,training_points,status FROM training_point_requests WHERE idempotency_key=?`,
+          [dto.idempotencyKey],
+        );
+        if (existing) return this.idempotent(existing, userId);
+      }
       throw error;
     }
   }
@@ -188,10 +198,11 @@ export class TrainingPointsService {
   adminList(search = '', status = '', page = '1', pageSize = '20') {
     if (status && !statuses.includes(status)) throw new BadRequestException('Invalid training-point status');
     const paging = pageOptions(page, pageSize);
-    const term = `%${search.trim().slice(0, 100)}%`;
-    const params = [term, term, term, term, term, status, status];
-    const where = `WHERE (CAST(t.training_redemption_id AS CHAR) LIKE ? OR u.full_name LIKE ? OR u.email LIKE ?
-      OR t.student_code LIKE ? OR t.course_code LIKE ?) AND (?='' OR t.status=?)`;
+    const trimmed = search.trim().slice(0, 100);
+    const term = `%${escapeLike(trimmed)}%`;
+    const params = [trimmed, term, term, term, term, term, term, status, status];
+    const where = `WHERE (?='' OR CAST(t.training_redemption_id AS CHAR) LIKE ? ESCAPE '\\\\' OR u.full_name LIKE ? ESCAPE '\\\\' OR u.email LIKE ? ESCAPE '\\\\'
+      OR t.student_name LIKE ? ESCAPE '\\\\' OR t.student_code LIKE ? ESCAPE '\\\\' OR t.course_code LIKE ? ESCAPE '\\\\') AND (?='' OR t.status=?)`;
     return pagedQuery(
       this.db,
       `SELECT t.training_redemption_id,t.points,t.training_points,t.status,t.student_name,t.student_code,t.course_code,
@@ -205,15 +216,16 @@ export class TrainingPointsService {
 
   async adminExport(search = '', status = '', actorId: string, ip?: string) {
     if (status && !statuses.includes(status)) throw new BadRequestException('Invalid training-point status');
-    const term = `%${search.trim().slice(0, 100)}%`;
-    const params = [term, term, term, term, term, status, status];
+    const trimmed = search.trim().slice(0, 100);
+    const term = `%${escapeLike(trimmed)}%`;
+    const params = [trimmed, term, term, term, term, term, term, status, status];
     const rows = await this.db.query(
       `SELECT t.training_redemption_id,t.student_name,t.student_code,t.course_code,t.points,t.training_points,
               t.status,t.decision_reason,t.completion_reference,t.created_at,t.reviewed_at,t.completed_at,
               u.full_name AS account_name,u.email
        FROM training_point_requests t JOIN users u ON u.user_id=t.user_id
-       WHERE (CAST(t.training_redemption_id AS CHAR) LIKE ? OR u.full_name LIKE ? OR u.email LIKE ?
-         OR t.student_code LIKE ? OR t.course_code LIKE ?) AND (?='' OR t.status=?)
+       WHERE (?='' OR CAST(t.training_redemption_id AS CHAR) LIKE ? ESCAPE '\\\\' OR u.full_name LIKE ? ESCAPE '\\\\' OR u.email LIKE ? ESCAPE '\\\\'
+         OR t.student_name LIKE ? ESCAPE '\\\\' OR t.student_code LIKE ? ESCAPE '\\\\' OR t.course_code LIKE ? ESCAPE '\\\\') AND (?='' OR t.status=?)
        ORDER BY t.created_at DESC,t.training_redemption_id DESC LIMIT 50000`,
       params,
     );

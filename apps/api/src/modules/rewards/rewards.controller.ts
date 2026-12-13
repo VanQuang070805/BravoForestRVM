@@ -1,6 +1,7 @@
 import { Body, Controller, Get, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { Public } from '../../common/security';
+import { Throttle } from '@nestjs/throttler';
+import { Public, Roles } from '../../common/security';
 import { RedeemDto } from './rewards.dto';
 import { RewardsService } from './rewards.service';
 
@@ -21,18 +22,22 @@ export class RewardsController {
   }
 
   @ApiBearerAuth()
+  @Roles('CUSTOMER')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('redemptions')
   redeem(@Req() request: any, @Body() dto: RedeemDto) {
     return this.service.redeem(request.user.sub, dto);
   }
 
   @ApiBearerAuth()
+  @Roles('CUSTOMER')
   @Get('redemptions')
   history(@Req() request: any) {
     return this.service.history(request.user.sub);
   }
 
   @ApiBearerAuth()
+  @Roles('CUSTOMER')
   @Get('wallet/transactions')
   wallet(@Req() request: any) {
     return this.service.wallet(request.user.sub);

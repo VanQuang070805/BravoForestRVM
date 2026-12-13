@@ -10,5 +10,21 @@ import { DataSource } from 'typeorm';
     FROM bin_collections c JOIN machine_bins b ON b.bin_id=c.bin_id JOIN machines m ON m.machine_id=b.machine_id
     JOIN materials mt ON mt.material_id=b.material_id JOIN users u ON u.user_id=c.collected_by
     WHERE (? IS NULL OR c.bin_id=?) ORDER BY c.collected_at DESC LIMIT 500`,[binId??null,binId??null]);}
-  record(binId:number,userId:string,weightKg?:number,note?:string){return this.db.transaction(async m=>{const [bin]=await m.query("SELECT bin_id,status FROM machine_bins WHERE bin_id=? FOR UPDATE",[binId]);if(!bin)throw new NotFoundException();if(bin.status!=='ACTIVE')throw new ConflictException('Bin is disabled');const r=await m.query('INSERT INTO bin_collections(bin_id,collected_by,weight_kg,note) VALUES(?,?,?,?)',[binId,userId,weightKg??null,note??null]);await m.query("INSERT INTO audit_logs(user_id,action,entity_type,entity_id,detail) VALUES(?,'COLLECT_BIN','MACHINE_BIN',?,?)",[userId,binId,JSON.stringify({collectionId:String(r.insertId),weightKg})]);return {collectionId:String(r.insertId)};});}
+  record(binId: number, userId: string, weightKg?: number, note?: string) {
+    return this.db.transaction(async (m) => {
+      const [bin] = await m.query('SELECT bin_id,machine_id,status FROM machine_bins WHERE bin_id=? FOR UPDATE', [binId]);
+      if (!bin) throw new NotFoundException();
+      if (bin.status !== 'ACTIVE') throw new ConflictException('Bin is disabled');
+      const r = await m.query('INSERT INTO bin_collections(bin_id,collected_by,weight_kg,note) VALUES(?,?,?,?)', [binId, userId, weightKg ?? null, note ?? null]);
+      await m.query('INSERT INTO bin_readings(bin_id,fill_percent,weight_kg) VALUES(?,0,0)', [binId]);
+      await m.query(
+        `UPDATE machine_alerts ma JOIN alert_types at ON at.alert_type_id=ma.alert_type_id
+         SET ma.resolved_at=NOW(),ma.resolved_by=?
+         WHERE ma.machine_id=? AND at.code='BIN_FULL' AND ma.resolved_at IS NULL`,
+        [userId, bin.machine_id],
+      );
+      await m.query("INSERT INTO audit_logs(user_id,action,entity_type,entity_id,detail) VALUES(?,'COLLECT_BIN','MACHINE_BIN',?,?)", [userId, binId, JSON.stringify({ collectionId: String(r.insertId), weightKg })]);
+      return { collectionId: String(r.insertId) };
+    });
+  }
 }

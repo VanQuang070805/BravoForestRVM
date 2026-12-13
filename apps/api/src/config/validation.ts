@@ -17,6 +17,7 @@ class Environment {
   @IsOptional() @IsString() JWT_ACCESS_TTL = '15m';
   @IsOptional() @Type(() => Number) @IsInt() @Min(60) @Max(31_536_000) JWT_REFRESH_TTL_SECONDS = 2_592_000;
   @IsString() ENCRYPTION_KEY_BASE64!: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(0) @Max(5) TRUST_PROXY = 1;
   @IsOptional() @IsString() CORS_ORIGINS = '';
   @IsOptional() @IsString() PARTNER_API_ALLOWED_HOSTS = '';
   @IsOptional() @IsString() GOOGLE_MAPS_SERVER_API_KEY = '';
@@ -39,7 +40,7 @@ export function validate(config: Record<string, unknown>) {
   if ([value.JWT_ACCESS_SECRET, value.JWT_REFRESH_SECRET].some((secret) => knownPlaceholder.test(secret.trim()))) {
     throw new Error('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must not use placeholder values');
   }
-  if (value.JWT_ACCESS_SECRET.length < 32 || value.JWT_REFRESH_SECRET.length < 32) {
+  if (value.JWT_ACCESS_SECRET.trim().length < 32 || value.JWT_REFRESH_SECRET.trim().length < 32) {
     throw new Error('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must each contain at least 32 characters');
   }
   if (value.JWT_ACCESS_SECRET === value.JWT_REFRESH_SECRET) {
@@ -54,8 +55,8 @@ export function validate(config: Record<string, unknown>) {
       throw new Error('Production database and Redis credentials must be configured and must not use placeholder values');
     }
   }
-  if (!/^\d+(ms|s|m|h|d)$/.test(value.JWT_ACCESS_TTL)) {
-    throw new Error('JWT_ACCESS_TTL must use a duration such as 15m or 1h');
+  if (!/^[1-9]\d*(ms|s|m|h|d)$/.test(value.JWT_ACCESS_TTL)) {
+    throw new Error('JWT_ACCESS_TTL must use a positive duration such as 15m or 1h');
   }
   const encryptionKey = Buffer.from(value.ENCRYPTION_KEY_BASE64, 'base64');
   if (encryptionKey.length !== 32 || encryptionKey.toString('base64') !== value.ENCRYPTION_KEY_BASE64) {

@@ -59,7 +59,12 @@ import {
   Zap,
   Recycle,
   Layers,
-  ShieldCheck
+  ShieldCheck,
+  Home,
+  Banknote,
+  GraduationCap,
+  Mail,
+  Lock
 } from 'lucide-react';
 
 type Row = Record<string, any>;
@@ -225,6 +230,7 @@ function UnifiedNavbar({
   const [showNav, setShowNav] = useState(!isLanding);
   const [userDropdown, setUserDropdown] = useState(false);
   const dropdownTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const dropdownContainerRef = useRef<HTMLDivElement | null>(null);
 
   const handleUserMouseEnter = () => {
     if (dropdownTimeoutRef.current) {
@@ -244,7 +250,18 @@ function UnifiedNavbar({
   };
 
   useEffect(() => {
+    setUserDropdown(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    const handleOutside = (event: MouseEvent) => {
+      if (dropdownContainerRef.current && !dropdownContainerRef.current.contains(event.target as Node)) {
+        setUserDropdown(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
     return () => {
+      document.removeEventListener('mousedown', handleOutside);
       if (dropdownTimeoutRef.current) clearTimeout(dropdownTimeoutRef.current);
     };
   }, []);
@@ -337,8 +354,9 @@ function UnifiedNavbar({
           </strong>
         </Link>
 
-        {/* Desktop Nav Links: Chỉ giữ Tìm RVM và Quà tặng (bỏ Thành viên) */}
+        {/* Desktop Nav Links */}
         <div
+          className="customer-desktop-nav-links"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -377,6 +395,24 @@ function UnifiedNavbar({
           >
             Quà tặng
           </Link>
+          {user && (
+            <Link
+              href="/wallet"
+              style={{
+                padding: '6px 14px',
+                borderRadius: 9999,
+                fontSize: 13.5,
+                fontWeight: 600,
+                textDecoration: 'none',
+                color: isLinkActive('wallet') ? '#15803d' : '#112A1D',
+                background: isLinkActive('wallet') ? 'rgba(21, 128, 61, 0.08)' : 'transparent',
+                transition: 'all 0.2s ease',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              Ví điểm
+            </Link>
+          )}
         </div>
 
         {/* Right Action Cluster: Quét QR máy RVM, User icon với Dropdown hover, Đăng xuất / Đăng nhập */}
@@ -416,17 +452,19 @@ function UnifiedNavbar({
 
           {user ? (
             <>
-              {/* User Icon Container with Hover Dropdown */}
+              {/* User Icon Container with Click/Tap & Hover Dropdown */}
               <div
+                ref={dropdownContainerRef}
                 style={{ position: 'relative' }}
                 onMouseEnter={handleUserMouseEnter}
                 onMouseLeave={handleUserMouseLeave}
               >
-                <Link
-                  href="/profile"
+                <button
+                  type="button"
                   title="Tài khoản cá nhân"
                   aria-label="Tài khoản cá nhân"
-                  onClick={() => setUserDropdown(false)}
+                  aria-expanded={userDropdown}
+                  onClick={() => setUserDropdown((prev) => !prev)}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -437,13 +475,13 @@ function UnifiedNavbar({
                     color: userDropdown || isLinkActive('profile') ? '#ffffff' : '#15803d',
                     background: userDropdown || isLinkActive('profile') ? '#15803d' : 'rgba(21, 128, 61, 0.1)',
                     border: '1px solid rgba(21, 128, 61, 0.3)',
-                    textDecoration: 'none',
+                    cursor: 'pointer',
                     transition: 'all 0.2s ease',
                     flexShrink: 0
                   }}
                 >
                   <UserIcon size={16} />
-                </Link>
+                </button>
 
                 {/* Floating Dropdown on Hover with Seamless Hit-Area Bridge */}
                 {userDropdown && (
@@ -803,10 +841,16 @@ export function CustomerShell({ children }: { children: ReactNode }) {
   };
 
   const isLanding = pathname === '/' || pathname === '';
+  const isAuthPage = pathname === '/login' || pathname === '/register' || pathname === '/forgot-password';
+  const currentPath = pathname?.replace(/^\//, '') || '';
+  const isTabActive = (path: string) => {
+    if (path === '') return currentPath === '' || currentPath === 'home';
+    return currentPath === path || currentPath.startsWith(path + '/');
+  };
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="customer-shell" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--obsidian)' }}>
+      <div className={`customer-shell ${!isAuthPage ? 'has-bottom-nav' : ''}`} style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--obsidian)' }}>
         <div className="rvm-grain-overlay" aria-hidden="true" />
         <UnifiedNavbar user={user} balance={balance} logout={logout} openScanner={openQrScanner} />
         <main style={{ flex: 1, width: '100%', paddingTop: isLanding ? 0 : 80 }}>
@@ -820,6 +864,32 @@ export function CustomerShell({ children }: { children: ReactNode }) {
           </motion.div>
         </main>
         <UnifiedFooter />
+        {!isAuthPage && (
+          <nav className="customer-bottom-nav" aria-label="Điều hướng di động">
+            <Link href="/" className={`customer-bottom-tab ${isTabActive('') ? 'is-active' : ''}`}>
+              <Home size={20} aria-hidden="true" />
+              <span>Trang chủ</span>
+            </Link>
+            <Link href="/machines" className={`customer-bottom-tab ${isTabActive('machines') ? 'is-active' : ''}`}>
+              <MapPin size={20} aria-hidden="true" />
+              <span>Trạm RVM</span>
+            </Link>
+            <Link href={user ? '/wallet' : '/login'} className={`customer-bottom-tab is-primary ${isTabActive('wallet') ? 'is-active' : ''}`}>
+              <span className="customer-bottom-tab-pill">
+                <WalletIcon size={20} aria-hidden="true" />
+              </span>
+              <span>Ví điểm</span>
+            </Link>
+            <Link href="/rewards" className={`customer-bottom-tab ${isTabActive('rewards') || isTabActive('vouchers') ? 'is-active' : ''}`}>
+              <Gift size={20} aria-hidden="true" />
+              <span>Quà tặng</span>
+            </Link>
+            <Link href={user ? '/profile' : '/login'} className={`customer-bottom-tab ${isTabActive('profile') || isTabActive('history') ? 'is-active' : ''}`}>
+              <UserIcon size={20} aria-hidden="true" />
+              <span>{user ? 'Cá nhân' : 'Đăng nhập'}</span>
+            </Link>
+          </nav>
+        )}
         <CustomerQrScanner isOpen={scannerOpen} onClose={() => setScannerOpen(false)} user={user} />
       </div>
     </MotionConfig>
@@ -2184,188 +2254,254 @@ function Wallet() {
   const rawBalance = me.data?.wallet?.balance === undefined ? null : Number(me.data.wallet.balance);
   const pointsBalance = rawBalance;
   const [hideBalance, setHideBalance] = useState(false);
+  const [activeTab, setActiveTab] = useState<'cashout' | 'training' | 'ledger'>('cashout');
+
+  const stats = useMemo(() => {
+    let earned = 0;
+    let spent = 0;
+    for (const r of rows) {
+      const pts = Number(val(r, 'points') || 0);
+      if (pts > 0) earned += pts;
+      else spent += Math.abs(pts);
+    }
+    return { earned, spent, count: rows.length };
+  }, [rows]);
+
+  const getTxnBadge = (r: Row, pts: number) => {
+    const type = String(val(r, 'txn_type', 'txnType') || '').toUpperCase();
+    if (type.includes('REFUND')) return { label: 'HOÀN ĐIỂM', cls: 'is-refund' };
+    if (type.includes('CASHOUT')) return { label: 'ĐỔI TIỀN', cls: 'is-spend' };
+    if (type.includes('TRAINING')) return { label: 'CHUYÊN CẦN', cls: 'is-spend' };
+    if (type.includes('REDEEM') || pts < 0) return { label: 'ĐỔI QUÀ', cls: 'is-spend' };
+    return { label: 'ĐÃ CỘNG', cls: 'is-earn' };
+  };
 
   return (
-    <div className="customer-page" style={{ background: 'var(--obsidian)', padding: '48px 24px 80px' }}>
-      <AnimatedContent distance={30} duration={0.65} ease="power3.out">
-        <div style={{ maxWidth: 'var(--page-max-width)', margin: '0 auto' }}>
-        {/* Row 1: Hero Balance Card (7 cols) | Instant Pass QR (5 cols) */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(12, 1fr)',
-            gap: 24,
-            marginBottom: 48
-          }}
-        >
-          {/* Hero Balance Card (7 cols) */}
-          <div
-            className="col-span-12 lg:col-span-7"
-            style={{
-              background: '#FFFFFF',
-              border: '1px solid var(--line-dark)',
-              padding: 'clamp(28px, 4vw, 44px)',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-              minHeight: 340,
-              boxShadow: '0 12px 36px -10px rgba(21, 128, 61, 0.08)'
-            }}
-          >
+    <div className="customer-page wallet-page">
+      <AnimatedContent distance={24} duration={0.55} ease="power3.out">
+        <div className="wallet-container">
+          {/* Top Header */}
+          <div className="wallet-page-head">
             <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-                <span className="font-mono text-xs uppercase tracking-wider text-[#456353] font-bold">
-                  SỐ DƯ HIỆN TẠI
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setHideBalance(!hideBalance)}
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    color: 'var(--text-on-dark-muted)',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6
-                  }}
-                  className="font-mono text-xs font-semibold"
-                >
-                  {hideBalance ? <EyeOff size={16} /> : <Eye size={16} />}
-                  <span>{hideBalance ? 'HIỆN' : 'ẨN'}</span>
-                </button>
-              </div>
-
-              <div
-                className="font-display font-bold text-[#112A1D] rvm-tabular"
-                style={{ fontSize: 'clamp(2.5rem, 5vw, 4rem)', lineHeight: 1.05, marginBottom: 12 }}
-              >
-                {hideBalance ? '••••••• điểm' : pointsBalance === null ? '—' : `${fmtNum(pointsBalance)} điểm`}
-              </div>
-
+              <span className="wallet-kicker">VÍ ĐIỂM THÀNH VIÊN</span>
+              <h1 className="wallet-title">Ví BravoForest</h1>
             </div>
-
-            <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', paddingTop: 28 }}>
-              <button
-                type="button"
-                onClick={() => window.dispatchEvent(new Event('bravoforest:open-qr-scanner'))}
-                className="rvm-btn-primary"
-              >
-                <Scan size={16} />
-                <span>Quét QR tại máy</span>
-              </button>
-              <Link href="/rewards" className="rvm-btn-secondary">
-                <span>Đổi quà ngay</span>
-                <Gift size={16} />
-              </Link>
-            </div>
-          </div>
-
-          {/* Member QR (5 cols) */}
-          <div
-            className="col-span-12 lg:col-span-5"
-            style={{
-              background: '#FFFFFF',
-              color: '#112A1D',
-              border: '1px solid var(--line-dark)',
-              padding: '32px',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              textAlign: 'center',
-              minHeight: 340,
-              boxShadow: '0 12px 36px -10px rgba(21, 128, 61, 0.08)'
-            }}
-          >
-            <div style={{ width: 64, height: 64, borderRadius: 18, background: '#e7f3e8', color: '#157a40', display: 'grid', placeItems: 'center', marginBottom: 18 }}>
-              <QrCode size={30} aria-hidden="true" />
-            </div>
-            <h2 className="font-display text-xl font-bold text-[#112A1D] m-0 mb-2">Đăng nhập máy RVM</h2>
-            <p className="font-ui text-sm text-[#456353] m-0 mb-5" style={{ maxWidth: 330, lineHeight: 1.6 }}>
-              Mã QR được hiển thị tại máy. Dùng điện thoại đã đăng nhập để quét và kết nối đúng ví điểm.
-            </p>
-            <ol style={{ alignSelf: 'stretch', textAlign: 'left', margin: 0, paddingLeft: 22, color: '#456353', fontSize: 13, lineHeight: 1.9 }}>
-              <li>Chọn “Tài khoản Thành viên” trên máy.</li>
-              <li>Trên điện thoại, chọn “Quét QR tại máy”.</li>
-              <li>Máy tự đăng nhập sau khi xác nhận.</li>
-            </ol>
-          </div>
-        </div>
-
-        <CustomerTrainingPointsPanel pointsBalance={pointsBalance} onSubmitted={() => { me.refresh(); tx.refresh(); }} />
-
-        <CustomerCashoutPanel pointsBalance={pointsBalance} onSubmitted={() => { me.refresh(); tx.refresh(); }} />
-
-        {/* Row 2: Hành Trình Của Bạn (Transaction Table) */}
-        <div style={{ background: '#FFFFFF', border: '1px solid var(--line-dark)', padding: '32px' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24 }}>
-            <div>
-              <span className="font-mono text-xs uppercase text-[#456353] font-bold block mb-1">
-                NHẬT KÝ GIAO DỊCH
-              </span>
-              <h2 className="font-display text-xl font-bold text-[#112A1D] m-0">
-                Hành trình của bạn
-              </h2>
-            </div>
-            <Link href="/history" className="rvm-btn-ghost font-mono text-xs font-bold text-[#15803D]">
-              XEM TOÀN BỘ <ArrowUpRight size={14} aria-hidden="true" />
+            <Link href="/family-bank" className="wallet-bank-shortcut">
+              <Landmark size={16} aria-hidden="true" />
+              <span>Cổng Family Bank</span>
+              <ArrowUpRight size={15} aria-hidden="true" />
             </Link>
           </div>
 
-          <ApiMessage
-            loading={tx.loading || me.loading}
-            error={tx.error || me.error}
-            empty={!rows.length}
-            emptyText="Chưa có vỏ chai nào. Lần nạp đầu tiên của bạn sẽ hiện ở đây."
-          >
-            <div style={{ overflowX: 'auto' }}>
-              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left' }}>
-                <thead>
-                  <tr style={{ borderBottom: '1px solid var(--line-dark)' }}>
-                    <th className="font-mono text-xs text-[#456353] pb-3 font-bold">THỜI GIAN</th>
-                    <th className="font-mono text-xs text-[#456353] pb-3 font-bold">NỘI DUNG / TRẠM MÁY</th>
-                    <th className="font-mono text-xs text-[#456353] pb-3 font-bold text-right">BIẾN ĐỘNG TIỀN</th>
-                    <th className="font-mono text-xs text-[#456353] pb-3 font-bold text-right">TRẠNG THÁI</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.slice(0, 5).map((r, i) => {
-                    const pts = Number(val(r, 'points') || 0);
-                    const isPositive = pts >= 0;
-                    return (
-                      <tr
-                        key={i}
-                        style={{
-                          borderBottom: '1px solid var(--line-dark)',
-                          transition: 'background 150ms ease'
-                        }}
-                      >
-                        <td className="font-mono text-xs text-[#456353] py-4">
-                          {fmtDate(val(r, 'created_at', 'createdAt'))}
-                        </td>
-                        <td className="font-ui text-sm text-[#112A1D] py-4 font-semibold">
-                          {val(r, 'note') || val(r, 'txn_type', 'txnType') || 'Nạp vỏ chai tự động'}
-                        </td>
-                        <td
-                          className="font-ui text-sm font-bold text-right py-4 rvm-tabular"
-                          style={{ color: isPositive ? 'var(--amber)' : 'var(--text-on-dark-muted)' }}
-                        >
-                          {isPositive ? '+' : ''}{fmtNum(pts)} điểm
-                        </td>
-                        <td className="py-4 text-right">
-                          <span className={`rvm-status-line ${isPositive ? '' : 'pending'}`}>
-                            {isPositive ? 'ĐÃ CỘNG' : 'ĐÃ ĐỔI'}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </ApiMessage>
-        </div>
+          {/* Row 1: Fintech Balance Hero (7 cols) | RVM Quick Pass (5 cols) */}
+          <div className="wallet-top-grid">
+            <section className="wallet-hero-card" aria-label="Số dư ví điểm">
+              <div className="wallet-hero-top">
+                <div className="wallet-hero-label">
+                  <Sparkles size={15} aria-hidden="true" />
+                  <span>SỐ DƯ KHẢ DỤNG</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHideBalance(!hideBalance)}
+                  className="wallet-hide-btn"
+                  aria-label={hideBalance ? 'Hiện số dư' : 'Ẩn số dư'}
+                >
+                  {hideBalance ? <EyeOff size={15} aria-hidden="true" /> : <Eye size={15} aria-hidden="true" />}
+                  <span>{hideBalance ? 'Hiện số dư' : 'Ẩn số dư'}</span>
+                </button>
+              </div>
+
+              <div className="wallet-balance-amount rvm-tabular">
+                {hideBalance ? '•••••••' : pointsBalance === null ? '—' : fmtNum(pointsBalance)}
+                <small>điểm</small>
+              </div>
+
+              <div className="wallet-mini-stats">
+                <div className="wallet-mini-stat">
+                  <span>Tổng tích lũy gần đây</span>
+                  <strong>+{fmtNum(stats.earned)} điểm</strong>
+                </div>
+                <div className="wallet-mini-stat">
+                  <span>Đã quy đổi</span>
+                  <strong>-{fmtNum(stats.spent)} điểm</strong>
+                </div>
+                <div className="wallet-mini-stat">
+                  <span>Giao dịch ghi nhận</span>
+                  <strong>{fmtNum(stats.count)} lượt</strong>
+                </div>
+              </div>
+
+              <div className="wallet-hero-actions">
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new Event('bravoforest:open-qr-scanner'))}
+                  className="wallet-action-primary"
+                >
+                  <Scan size={16} aria-hidden="true" />
+                  <span>Quét QR tại máy</span>
+                </button>
+                <Link href="/rewards" className="wallet-action-secondary">
+                  <Gift size={16} aria-hidden="true" />
+                  <span>Đổi quà tặng</span>
+                </Link>
+                <Link href="/vouchers" className="wallet-action-ghost">
+                  <span>Kho voucher</span>
+                  <ArrowUpRight size={15} aria-hidden="true" />
+                </Link>
+              </div>
+            </section>
+
+            <section className="wallet-rvm-card" aria-label="Hướng dẫn kết nối máy RVM">
+              <div className="wallet-rvm-head">
+                <div className="wallet-rvm-icon">
+                  <QrCode size={24} aria-hidden="true" />
+                </div>
+                <div>
+                  <h2>Đăng nhập máy RVM</h2>
+                  <p>Quét mã QR ngay tại màn hình máy thu gom để tự động cộng điểm vào ví này.</p>
+                </div>
+              </div>
+              <ol className="wallet-rvm-steps">
+                <li>
+                  <span className="wallet-step-num">1</span>
+                  <span>Chọn <strong>“Tài khoản Thành viên”</strong> trên màn hình máy RVM.</span>
+                </li>
+                <li>
+                  <span className="wallet-step-num">2</span>
+                  <span>Nhấn <strong>“Quét QR tại máy”</strong> ngay trên điện thoại của bạn.</span>
+                </li>
+                <li>
+                  <span className="wallet-step-num">3</span>
+                  <span>Bỏ chai/lon và nhận điểm tự động sau khi kết thúc phiên.</span>
+                </li>
+              </ol>
+            </section>
+          </div>
+
+          {/* Segmented Tabs */}
+          <div className="wallet-tabs" role="tablist" aria-label="Chức năng ví điểm">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'cashout'}
+              className={`wallet-tab-btn ${activeTab === 'cashout' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('cashout')}
+            >
+              <Banknote size={17} aria-hidden="true" />
+              <span>Đổi điểm thành tiền</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'training'}
+              className={`wallet-tab-btn ${activeTab === 'training' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('training')}
+            >
+              <GraduationCap size={17} aria-hidden="true" />
+              <span>Đổi điểm chuyên cần</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'ledger'}
+              className={`wallet-tab-btn ${activeTab === 'ledger' ? 'is-active' : ''}`}
+              onClick={() => setActiveTab('ledger')}
+            >
+              <HistoryIcon size={17} aria-hidden="true" />
+              <span>Nhật ký điểm</span>
+              {rows.length > 0 && <em className="wallet-tab-count">{rows.length}</em>}
+            </button>
+          </div>
+
+          {/* Active Tab Content */}
+          <div className="wallet-tab-panel">
+            {activeTab === 'cashout' && (
+              <CustomerCashoutPanel pointsBalance={pointsBalance} onSubmitted={() => { me.refresh(); tx.refresh(); }} />
+            )}
+
+            {activeTab === 'training' && (
+              <CustomerTrainingPointsPanel pointsBalance={pointsBalance} onSubmitted={() => { me.refresh(); tx.refresh(); }} />
+            )}
+
+            {activeTab === 'ledger' && (
+              <section className="wallet-ledger-card" aria-labelledby="wallet-ledger-heading">
+                <div className="wallet-ledger-head">
+                  <div>
+                    <span className="wallet-kicker">NHẬT KÝ GIAO DỊCH ĐIỂM</span>
+                    <h2 id="wallet-ledger-heading">Biến động gần đây</h2>
+                  </div>
+                  <Link href="/history" className="wallet-ledger-all">
+                    <span>Xem toàn bộ</span>
+                    <ArrowUpRight size={15} aria-hidden="true" />
+                  </Link>
+                </div>
+
+                <ApiMessage
+                  loading={tx.loading || me.loading}
+                  error={tx.error || me.error}
+                  empty={!rows.length}
+                  emptyText="Chưa có giao dịch điểm nào. Lần nạp chai hoặc đổi điểm đầu tiên sẽ hiện ở đây."
+                >
+                  {/* Desktop Table */}
+                  <div className="wallet-ledger-table-wrap">
+                    <table className="wallet-ledger-table">
+                      <thead>
+                        <tr>
+                          <th>THỜI GIAN</th>
+                          <th>NỘI DUNG / TRẠM MÁY</th>
+                          <th className="text-right">BIẾN ĐỘNG ĐIỂM</th>
+                          <th className="text-right">PHÂN LOẠI</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {rows.slice(0, 15).map((r, i) => {
+                          const pts = Number(val(r, 'points') || 0);
+                          const isPositive = pts >= 0;
+                          const badge = getTxnBadge(r, pts);
+                          return (
+                            <tr key={String(val(r, 'txn_id', 'id') || i)}>
+                              <td className="wallet-td-date">{fmtDate(val(r, 'created_at', 'createdAt'))}</td>
+                              <td className="wallet-td-note">{val(r, 'note') || val(r, 'txn_type', 'txnType') || 'Nạp vỏ chai tự động'}</td>
+                              <td className={`wallet-td-pts rvm-tabular ${isPositive ? 'is-pos' : 'is-neg'}`}>
+                                {isPositive ? '+' : ''}{fmtNum(pts)} điểm
+                              </td>
+                              <td className="text-right">
+                                <span className={`wallet-txn-badge ${badge.cls}`}>{badge.label}</span>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Mobile Card List */}
+                  <div className="wallet-ledger-mobile">
+                    {rows.slice(0, 15).map((r, i) => {
+                      const pts = Number(val(r, 'points') || 0);
+                      const isPositive = pts >= 0;
+                      const badge = getTxnBadge(r, pts);
+                      return (
+                        <article className="wallet-txn-card" key={String(val(r, 'txn_id', 'id') || i)}>
+                          <div className="wallet-txn-card-top">
+                            <strong>{val(r, 'note') || val(r, 'txn_type', 'txnType') || 'Nạp vỏ chai tự động'}</strong>
+                            <span className={`wallet-td-pts rvm-tabular ${isPositive ? 'is-pos' : 'is-neg'}`}>
+                              {isPositive ? '+' : ''}{fmtNum(pts)} đ
+                            </span>
+                          </div>
+                          <div className="wallet-txn-card-bot">
+                            <time>{fmtDate(val(r, 'created_at', 'createdAt'))}</time>
+                            <span className={`wallet-txn-badge ${badge.cls}`}>{badge.label}</span>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                </ApiMessage>
+              </section>
+            )}
+          </div>
         </div>
       </AnimatedContent>
     </div>
@@ -2576,12 +2712,16 @@ function Rewards() {
     setRedeemError('');
     setSuccessMsg('');
     try {
-      let linkId: string | undefined;
+      let linkId: number | undefined;
       if (selectedReward.fulfillmentType === 'ACCOUNT_TOPUP') {
         const links = rowsFrom<Row>(await apiGet<unknown>('/partner-links'));
         const link = links.find((item) => Number(val(item, 'partner_id', 'partnerId')) === selectedReward.partnerId && val(item, 'status') === 'ACTIVE');
         if (!link) throw new Error('Bạn cần liên kết tài khoản đối tác trước khi đổi ưu đãi nạp trực tiếp này.');
-        linkId = String(val(link, 'link_id', 'linkId'));
+        const parsedLinkId = Number(val(link, 'link_id', 'linkId'));
+        if (!Number.isSafeInteger(parsedLinkId) || parsedLinkId < 1) {
+          throw new Error('Thông tin liên kết tài khoản đối tác không hợp lệ.');
+        }
+        linkId = parsedLinkId;
       }
       const redemption = await apiPost<{ status: string }>('/redemptions', {
         voucherId: selectedReward.id,
@@ -2853,18 +2993,27 @@ function Vouchers() {
                   <tr style={{ borderBottom: '1px solid var(--line-dark)' }}>
                     <th className="font-mono text-xs text-[#456353] pb-3 font-bold">THỜI GIAN ĐỔI</th>
                     <th className="font-mono text-xs text-[#456353] pb-3 font-bold">TÊN VOUCHER</th>
+                    <th className="font-mono text-xs text-[#456353] pb-3 font-bold">MÃ ƯU ĐÃI</th>
                     <th className="font-mono text-xs text-[#456353] pb-3 font-bold">ĐỐI TÁC</th>
                     <th className="font-mono text-xs text-[#456353] pb-3 font-bold text-right">TRẠNG THÁI</th>
                   </tr>
                 </thead>
                 <tbody>
                   {rows.map((r, i) => (
-                    <tr key={i} style={{ borderBottom: '1px solid var(--line-dark)' }}>
+                    <tr key={String(val(r, 'redemption_id', 'id') || i)} style={{ borderBottom: '1px solid var(--line-dark)' }}>
                       <td className="font-mono text-xs text-[#456353] py-4">
-                        {fmtDate(val(r, 'started_at', 'startedAt'))}
+                        {fmtDate(val(r, 'created_at', 'createdAt', 'issued_at', 'issuedAt'))}
                       </td>
                       <td className="font-ui text-sm font-bold text-[#112A1D] py-4">
                         {val(r, 'title', 'voucher_title')}
+                        {val(r, 'expires_at', 'expiresAt') ? (
+                          <div className="font-mono text-xs text-[#456353] font-normal">
+                            HSD: {fmtDate(val(r, 'expires_at', 'expiresAt'))}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="font-mono text-xs font-bold text-[#15803D] py-4">
+                        {val(r, 'voucher_code', 'voucherCode', 'external_ref', 'externalRef') || '—'}
                       </td>
                       <td className="font-ui text-sm text-[#456353] py-4">
                         {val(r, 'partner_name', 'partnerName')}
@@ -2929,9 +3078,9 @@ function History() {
                 </thead>
                 <tbody>
                   {rows.map((r, i) => (
-                    <tr key={i} style={{ borderBottom: '1px solid var(--line-dark)' }}>
+                    <tr key={String(val(r, 'session_id', 'id') || i)} style={{ borderBottom: '1px solid var(--line-dark)' }}>
                       <td className="font-mono text-xs text-[#456353] py-4">
-                        {fmtDate(val(r, 'created_at', 'createdAt'))}
+                        {fmtDate(val(r, 'started_at', 'startedAt', 'completed_at', 'created_at', 'createdAt'))}
                       </td>
                       <td className="font-mono text-xs text-[#112A1D] py-4 font-bold">
                         #{val(r, 'session_id', 'id')}
@@ -2966,29 +3115,38 @@ function History() {
    ========================================================================= */
 
 function Profile() {
+  const router = useRouter();
   const me = useApi<Row>('/auth/me');
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [profileBusy, setProfileBusy] = useState(false);
   const [passwordMessage, setPasswordMessage] = useState('');
   const [passwordError, setPasswordError] = useState('');
   const [passwordBusy, setPasswordBusy] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (profileBusy) return;
     setMessage('');
     setError('');
+    setProfileBusy(true);
     const fd = new FormData(e.currentTarget);
     try {
       await apiPatch('/auth/me', { fullName: fd.get('fullName'), phone: fd.get('phone') || undefined });
       setMessage('Cập nhật hồ sơ cá nhân thành công.');
       me.refresh();
+      window.dispatchEvent(new Event('bravoforest:wallet-updated'));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Không thể cập nhật thông tin hồ sơ.');
+    } finally {
+      setProfileBusy(false);
     }
   };
 
   const submitPassword = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (passwordBusy) return;
     setPasswordMessage('');
     setPasswordError('');
     const form = e.currentTarget;
@@ -3002,7 +3160,10 @@ function Profile() {
     try {
       await apiPatch('/auth/password', { currentPassword: fd.get('currentPassword'), newPassword });
       form.reset();
-      setPasswordMessage('Mật khẩu đã được đổi.');
+      setPasswordMessage('Đổi mật khẩu thành công. Đang chuyển về trang đăng nhập để xác thực phiên mới…');
+      clearAccessToken();
+      markSignedOut();
+      window.setTimeout(() => router.push('/login'), 1500);
     } catch (e) {
       setPasswordError(e instanceof Error ? e.message : 'Không thể đổi mật khẩu.');
     } finally {
@@ -3010,102 +3171,208 @@ function Profile() {
     }
   };
 
+  const handleLogout = async () => {
+    if (logoutBusy) return;
+    setLogoutBusy(true);
+    try {
+      await apiPost('/auth/customer/logout', {});
+    } catch {
+      // Proceed to clear local session regardless
+    } finally {
+      clearAccessToken();
+      markSignedOut();
+      window.dispatchEvent(new Event('bravoforest:wallet-updated'));
+      router.push('/login');
+    }
+  };
+
   const user = me.data;
+  const fullName = String(val(user, 'fullName', 'full_name') || 'Thành viên Bravo');
+  const email = String(val(user, 'email') || '');
+  const balance = user?.wallet?.balance === undefined ? null : Number(user.wallet.balance);
+  const initials = fullName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(-2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('') || 'BF';
 
   return (
-    <div className="customer-page" style={{ background: 'var(--obsidian)', padding: '48px 24px 80px' }}>
-      <FadeContent effect="fade" blur={false} duration={0.5}>
-        <div style={{ maxWidth: 840, margin: '0 auto' }}>
-        <div style={{ marginBottom: 36 }}>
-          <h1 className="font-display font-bold text-3xl sm:text-4xl text-[#112A1D]" style={{ margin: '0 0 10px', letterSpacing: '-0.03em' }}>
-            Hồ sơ &amp; Bảo mật
-          </h1>
-          <p className="font-ui text-sm sm:text-base text-[#456353]" style={{ margin: 0, lineHeight: 1.6 }}>
-            Quản lý thông tin định danh và tài khoản thụ hưởng điểm xanh của bạn.
-          </p>
-        </div>
+    <div className="customer-page profile-page">
+      <FadeContent effect="fade" blur={false} duration={0.45}>
+        <div className="profile-container">
+          <div className="profile-page-head">
+            <span className="wallet-kicker">TÀI KHOẢN THÀNH VIÊN</span>
+            <h1>Hồ sơ &amp; Bảo mật</h1>
+            <p>Quản lý thông tin định danh, mật khẩu đăng nhập và truy cập nhanh các tiện ích ví xanh.</p>
+          </div>
 
-        <div
-          style={{
-            background: '#FFFFFF',
-            border: '1px solid rgba(17, 42, 29, 0.08)',
-            borderRadius: 20,
-            padding: '36px 32px',
-            boxShadow: '0 8px 30px -4px rgba(21, 128, 61, 0.06)'
-          }}
-        >
           <ApiMessage loading={me.loading} error={me.error}>
             {user && (
-              <form onSubmit={submit} style={{ display: 'grid', gap: 24 }}>
-                <div>
-                  <label className="rvm-input-label">HỌ VÀ TÊN</label>
-                  <input
-                    name="fullName"
-                    defaultValue={val(user, 'fullName', 'full_name')}
-                    required
-                    className="rvm-input-underline"
-                  />
-                </div>
-
-                <div>
-                  <label className="rvm-input-label">SỐ ĐIỆN THOẠI</label>
-                  <input
-                    name="phone"
-                    type="tel"
-                    inputMode="numeric"
-                    pattern="0[0-9]{9}"
-                    maxLength={10}
-                    defaultValue={val(user, 'phone')}
-                    placeholder="0901234567"
-                    onChange={(e) => { e.currentTarget.value = e.currentTarget.value.replace(/\D/g, '').slice(0, 10); }}
-                    className="rvm-input-underline"
-                  />
-                </div>
-
-                <div>
-                  <label className="rvm-input-label">EMAIL ĐỊNH DANH (CỐ ĐỊNH)</label>
-                  <input
-                    name="email"
-                    defaultValue={val(user, 'email')}
-                    disabled
-                    className="rvm-input-underline"
-                    style={{ opacity: 0.5, cursor: 'not-allowed' }}
-                  />
-                </div>
-
-                <div style={{ paddingTop: 16 }}>
-                  <button type="submit" className="rvm-btn-primary">
-                    <span>Lưu thay đổi</span>
-                    <ArrowRight size={16} />
-                  </button>
-                </div>
-
-                {message && (
-                  <div className="customer-form-success" role="status">
-                    <Check size={16} />
-                    <span>{message}</span>
+              <>
+                {/* Profile Hero Card */}
+                <section className="profile-hero-card">
+                  <div className="profile-hero-main">
+                    <div className="profile-avatar" aria-hidden="true">{initials}</div>
+                    <div className="profile-identity">
+                      <span className="profile-badge">
+                        <CheckCircle2 size={13} aria-hidden="true" /> Thành viên hoạt động
+                      </span>
+                      <h2>{fullName}</h2>
+                      <p className="profile-email">
+                        <Mail size={14} aria-hidden="true" />
+                        <span>{email}</span>
+                      </p>
+                    </div>
                   </div>
-                )}
-                {error && <p className="customer-form-error" role="alert">{error}</p>}
-              </form>
+                  <Link href="/wallet" className="profile-balance-pill">
+                    <span>Số dư ví điểm</span>
+                    <strong className="rvm-tabular">{balance === null ? '—' : `${fmtNum(balance)} điểm`}</strong>
+                    <small>Mở ví <ArrowUpRight size={13} aria-hidden="true" /></small>
+                  </Link>
+                </section>
+
+                {/* Quick App Shortcuts */}
+                <div className="profile-shortcuts">
+                  <Link href="/wallet" className="profile-shortcut">
+                    <WalletIcon size={18} aria-hidden="true" />
+                    <span>Ví điểm &amp; Rút tiền</span>
+                  </Link>
+                  <Link href="/vouchers" className="profile-shortcut">
+                    <Gift size={18} aria-hidden="true" />
+                    <span>Kho voucher</span>
+                  </Link>
+                  <Link href="/history" className="profile-shortcut">
+                    <HistoryIcon size={18} aria-hidden="true" />
+                    <span>Lịch sử thu hồi</span>
+                  </Link>
+                  <Link href="/family-bank" className="profile-shortcut">
+                    <Landmark size={18} aria-hidden="true" />
+                    <span>Family Bank</span>
+                  </Link>
+                </div>
+
+                {/* Personal Info Card */}
+                <section className="profile-card">
+                  <div className="profile-card-head">
+                    <div>
+                      <h2>Thông tin định danh</h2>
+                      <p>Cập nhật họ tên hiển thị và số điện thoại liên hệ của bạn.</p>
+                    </div>
+                  </div>
+                  <form onSubmit={submit} className="profile-form">
+                    <div className="profile-field">
+                      <label htmlFor="profile-fullname">Họ và tên</label>
+                      <input
+                        id="profile-fullname"
+                        name="fullName"
+                        defaultValue={val(user, 'fullName', 'full_name')}
+                        required
+                        minLength={2}
+                        maxLength={100}
+                      />
+                    </div>
+
+                    <div className="profile-field-grid">
+                      <div className="profile-field">
+                        <label htmlFor="profile-phone">Số điện thoại</label>
+                        <input
+                          id="profile-phone"
+                          name="phone"
+                          type="tel"
+                          inputMode="numeric"
+                          pattern="0[0-9]{9}"
+                          maxLength={10}
+                          defaultValue={val(user, 'phone')}
+                          placeholder="0901234567"
+                          onChange={(e) => { e.currentTarget.value = e.currentTarget.value.replace(/\D/g, '').slice(0, 10); }}
+                        />
+                      </div>
+
+                      <div className="profile-field">
+                        <label htmlFor="profile-email">Email định danh (cố định)</label>
+                        <input
+                          id="profile-email"
+                          name="email"
+                          defaultValue={val(user, 'email')}
+                          disabled
+                        />
+                      </div>
+                    </div>
+
+                    <div className="profile-form-footer">
+                      <button type="submit" className="rvm-btn-primary" disabled={profileBusy}>
+                        <span>{profileBusy ? 'Đang lưu…' : 'Lưu thay đổi'}</span>
+                        <ArrowRight size={16} aria-hidden="true" />
+                      </button>
+                    </div>
+
+                    {message && (
+                      <div className="customer-form-success" role="status">
+                        <Check size={16} aria-hidden="true" />
+                        <span>{message}</span>
+                      </div>
+                    )}
+                    {error && <p className="customer-form-error" role="alert">{error}</p>}
+                  </form>
+                </section>
+
+                {/* Security Card */}
+                <section className="profile-card">
+                  <div className="profile-card-head">
+                    <div>
+                      <h2 style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                        <Lock size={18} aria-hidden="true" style={{ color: '#15803d' }} />
+                        <span>Bảo mật &amp; Đổi mật khẩu</span>
+                      </h2>
+                      <p>Sử dụng mật khẩu mạnh tối thiểu 10 ký tự. Sau khi đổi, hệ thống sẽ đăng xuất các phiên cũ.</p>
+                    </div>
+                  </div>
+                  <form onSubmit={submitPassword} className="profile-form">
+                    <div className="profile-field">
+                      <label htmlFor="pwd-current">Mật khẩu hiện tại</label>
+                      <input id="pwd-current" name="currentPassword" type="password" autoComplete="current-password" maxLength={72} required placeholder="Nhập mật khẩu hiện tại" />
+                    </div>
+                    <div className="profile-field-grid">
+                      <div className="profile-field">
+                        <label htmlFor="pwd-new">Mật khẩu mới</label>
+                        <input id="pwd-new" name="newPassword" type="password" autoComplete="new-password" minLength={10} maxLength={72} required placeholder="Tối thiểu 10 ký tự" />
+                      </div>
+                      <div className="profile-field">
+                        <label htmlFor="pwd-confirm">Nhập lại mật khẩu mới</label>
+                        <input id="pwd-confirm" name="confirmPassword" type="password" autoComplete="new-password" minLength={10} maxLength={72} required placeholder="Khớp với mật khẩu mới" />
+                      </div>
+                    </div>
+                    <div className="profile-form-footer">
+                      <button type="submit" className="rvm-btn-primary" disabled={passwordBusy}>
+                        <span>{passwordBusy ? 'Đang cập nhật…' : 'Cập nhật mật khẩu'}</span>
+                        <ShieldCheck size={16} aria-hidden="true" />
+                      </button>
+                    </div>
+                    {passwordMessage && (
+                      <div className="customer-form-success" role="status">
+                        <Check size={16} aria-hidden="true" />
+                        <span>{passwordMessage}</span>
+                      </div>
+                    )}
+                    {passwordError && <p className="customer-form-error" role="alert">{passwordError}</p>}
+                  </form>
+                </section>
+
+                {/* Logout Card */}
+                <section className="profile-logout-card">
+                  <div>
+                    <strong>Đăng xuất khỏi thiết bị này</strong>
+                    <p>Phiên đăng nhập hiện tại sẽ được thu hồi an toàn trên máy chủ.</p>
+                  </div>
+                  <button type="button" className="profile-logout-btn" onClick={handleLogout} disabled={logoutBusy}>
+                    <LogOut size={16} aria-hidden="true" />
+                    <span>{logoutBusy ? 'Đang đăng xuất…' : 'Đăng xuất'}</span>
+                  </button>
+                </section>
+              </>
             )}
           </ApiMessage>
-        </div>
-
-        {user && (
-          <section className="customer-security-card" style={{ marginTop: 24, borderRadius: 20 }}>
-            <h2>Đổi mật khẩu</h2>
-            <p>Nhập mật khẩu hiện tại để xác nhận.</p>
-            <form onSubmit={submitPassword}>
-              <label>MẬT KHẨU HIỆN TẠI<input name="currentPassword" type="password" autoComplete="current-password" maxLength={72} required /></label>
-              <label>MẬT KHẨU MỚI<input name="newPassword" type="password" autoComplete="new-password" minLength={10} maxLength={72} required /></label>
-              <label>NHẬP LẠI MẬT KHẨU MỚI<input name="confirmPassword" type="password" autoComplete="new-password" minLength={10} maxLength={72} required /></label>
-              <button type="submit" className="rvm-btn-primary" disabled={passwordBusy}>{passwordBusy ? 'Đang lưu…' : 'Đổi mật khẩu'}</button>
-            </form>
-            {passwordMessage && <p className="customer-form-success" role="status"><Check size={16} />{passwordMessage}</p>}
-            {passwordError && <p className="customer-form-error" role="alert">{passwordError}</p>}
-          </section>
-        )}
         </div>
       </FadeContent>
     </div>

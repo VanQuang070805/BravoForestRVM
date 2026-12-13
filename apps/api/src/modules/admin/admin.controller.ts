@@ -30,18 +30,25 @@ export class AdminController {
 
   @Get('users') users(@Query('search') search = '', @Query('status') status = '', @Query('page') page = '1', @Query('pageSize') pageSize = '20') { return this.service.users(search, status, page, pageSize); }
   @Post('users') createUser(@Body() dto: CreateAdminUserDto, @Req() req: any) { return this.service.createUser(dto, req.user.sub); }
-  @Patch('users/:id') updateUser(@Param('id') id: string, @Body() dto: UpdateAdminUserDto, @Req() req: any) { return this.service.updateUser(id, dto, req.user.sub); }
-  @Patch('users/:id/status') setUserStatus(@Param('id') id: string, @Body() dto: UserStatusDto, @Req() req: any) { return this.service.setUser(id, dto.status, req.user.sub, req.ip); }
+  @Patch('users/:id') updateUser(@Param('id', ParseIntPipe) id: number, @Body() dto: UpdateAdminUserDto, @Req() req: any) { return this.service.updateUser(String(id), dto, req.user.sub); }
+  @Patch('users/:id/status') setUserStatus(@Param('id', ParseIntPipe) id: number, @Body() dto: UserStatusDto, @Req() req: any) { return this.service.setUser(String(id), dto.status, req.user.sub, req.ip); }
 
   @Get('dashboard/overview') overview() { return this.service.overview(); }
 
   @Get('sessions') sessions(@Query('status') status = '', @Query('search') search = '', @Query('page') page = '1', @Query('pageSize') pageSize = '20') { return this.service.sessions(status, search, page, pageSize); }
   @Get('redemptions') redemptions(@Query('status') status = '', @Query('search') search = '', @Query('page') page = '1', @Query('pageSize') pageSize = '20') { return this.service.redemptions(status, search, page, pageSize); }
-  @Post('redemptions/:id/used') markRedemptionUsed(@Param('id') id: string, @Req() req: any) { return this.service.markRedemptionUsed(id, req.user.sub); }
+  @Post('redemptions/:id/used') markRedemptionUsed(@Param('id', ParseIntPipe) id: number, @Req() req: any) { return this.service.markRedemptionUsed(String(id), req.user.sub); }
 
+  @Roles('ADMIN', 'TECHNICIAN')
   @Get('alerts') alerts(@Query('search') search = '', @Query('status') status = '', @Query('page') page = '1', @Query('pageSize') pageSize = '20') { return this.service.alerts(search, status, page, pageSize); }
-  @Post('alerts/:id/resolve') resolveAlert(@Param('id') id: string, @Req() req: any) { return this.service.resolveAlert(id, req.user.sub); }
-  @Get('maintenance') maintenance(@Query('machineId') id?: string, @Query('search') search = '', @Query('type') type = '', @Query('page') page = '1', @Query('pageSize') pageSize = '20') { return this.service.maintenanceList(id ? Number(id) : undefined, search, type, page, pageSize); }
+  @Roles('ADMIN', 'TECHNICIAN')
+  @Post('alerts/:id/resolve') resolveAlert(@Param('id', ParseIntPipe) id: number, @Req() req: any) { return this.service.resolveAlert(String(id), req.user.sub); }
+  @Roles('ADMIN', 'TECHNICIAN')
+  @Get('maintenance') maintenance(@Query('machineId') id?: string, @Query('search') search = '', @Query('type') type = '', @Query('page') page = '1', @Query('pageSize') pageSize = '20') {
+    const parsedId = id && /^\d{1,10}$/.test(id) ? Number.parseInt(id, 10) : undefined;
+    return this.service.maintenanceList(parsedId, search, type, page, pageSize);
+  }
+  @Roles('ADMIN', 'TECHNICIAN')
   @Post('maintenance') createMaintenance(@Body() dto: MaintenanceDto, @Req() req: any) { return this.service.maintenance(dto, req.user.sub); }
 
   @Get('settings') settings() { return this.service.settings(); }

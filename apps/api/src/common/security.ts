@@ -8,7 +8,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
+import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'crypto';
 import { Request } from 'express';
 import { DataSource } from 'typeorm';
 
@@ -34,7 +34,10 @@ export class JwtAuthGuard implements CanActivate {
 
     let principal: Principal;
     try {
-      principal = await this.jwt.verifyAsync<Principal>(token, { secret: process.env.JWT_ACCESS_SECRET });
+      principal = await this.jwt.verifyAsync<Principal>(token, {
+        secret: process.env.JWT_ACCESS_SECRET,
+        algorithms: ['HS256'],
+      });
     } catch {
       throw new UnauthorizedException('Invalid or expired access token');
     }
@@ -68,11 +71,25 @@ export class RolesGuard implements CanActivate {
   }
 }
 
+export function safeEqualHex(leftHex: string, rightHex: string): boolean {
+  if (!/^[0-9a-f]+$/i.test(leftHex) || !/^[0-9a-f]+$/i.test(rightHex) || leftHex.length !== rightHex.length) {
+    return false;
+  }
+  const a = Buffer.from(leftHex, 'hex');
+  const b = Buffer.from(rightHex, 'hex');
+  return a.length > 0 && a.length === b.length && timingSafeEqual(a, b);
+}
+
 export class SecretBox {
   private readonly key = Buffer.from(process.env.ENCRYPTION_KEY_BASE64 ?? '', 'base64');
 
-  encrypt(text: string) {
+  private assertKey() {
     if (this.key.length !== 32) throw new Error('ENCRYPTION_KEY_BASE64 must decode to 32 bytes');
+    if (this.key.every((byte) => byte === 0)) throw new Error('ENCRYPTION_KEY_BASE64 must not be an all-zero key');
+  }
+
+  encrypt(text: string) {
+    this.assertKey();
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', this.key, iv);
     const data = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
@@ -80,7 +97,7 @@ export class SecretBox {
   }
 
   decrypt(value: string) {
-    if (this.key.length !== 32) throw new Error('ENCRYPTION_KEY_BASE64 must decode to 32 bytes');
+    this.assertKey();
     const data = Buffer.from(value, 'base64url');
     if (data.length < 28) throw new Error('Encrypted value is invalid');
     const iv = data.subarray(0, 12);

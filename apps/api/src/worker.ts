@@ -10,15 +10,19 @@ const logger = new Logger('BravoForestWorker');
 
 async function failRedemption(redemptionId: string, reason: string) {
   await AppDataSource.transaction(async (manager) => {
+    const [meta] = await manager.query('SELECT wallet_id FROM redemptions WHERE redemption_id=?', [redemptionId]);
+    if (!meta) return;
+    await manager.query('SELECT wallet_id FROM wallets WHERE wallet_id=? FOR UPDATE', [meta.wallet_id]);
     const [redemption] = await manager.query(
-      `SELECT r.redemption_id,r.status,r.code_id,w.wallet_id
-       FROM redemptions r JOIN wallets w ON w.wallet_id=r.wallet_id
-       WHERE r.redemption_id=? FOR UPDATE`,
+      'SELECT redemption_id,status,code_id,wallet_id FROM redemptions WHERE redemption_id=? FOR UPDATE',
       [redemptionId],
     );
     if (!redemption || redemption.status !== 'PENDING') return;
 
-    await manager.query("UPDATE redemptions SET status='FAILED',failure_reason=? WHERE redemption_id=?", [reason.slice(0, 255), redemptionId]);
+    await manager.query(
+      "UPDATE redemptions SET status='FAILED',code_id=NULL,failure_reason=? WHERE redemption_id=?",
+      [reason.slice(0, 255), redemptionId],
+    );
     if (redemption.code_id) {
       await manager.query("UPDATE voucher_codes SET status='AVAILABLE' WHERE code_id=? AND status='RESERVED'", [redemption.code_id]);
     }
@@ -38,8 +42,8 @@ async function failRedemption(redemptionId: string, reason: string) {
 
 async function fulfillRedemption(redemptionId: string) {
   const [redemption] = await AppDataSource.query(
-    `SELECT r.*,v.fulfillment_type,v.partner_id,p.api_base_url,p.credential_ref,
-            upl.external_account_id
+    `SELECT r.*,v.fulfillment_type,v.partner_id,p.status AS partner_status,p.api_base_url,p.credential_ref,
+            upl.external_account_id,upl.status AS link_status
      FROM redemptions r JOIN vouchers v ON v.voucher_id=r.voucher_id
      JOIN partners p ON p.partner_id=v.partner_id
      LEFT JOIN user_partner_links upl ON upl.link_id=r.link_id
@@ -47,6 +51,14 @@ async function fulfillRedemption(redemptionId: string) {
     [redemptionId],
   );
   if (!redemption || redemption.status !== 'PENDING') return;
+  if (redemption.partner_status !== 'ACTIVE') {
+    await failRedemption(redemptionId, 'Partner is inactive');
+    return;
+  }
+  if (redemption.fulfillment_type === 'ACCOUNT_TOPUP' && redemption.link_status !== 'ACTIVE') {
+    await failRedemption(redemptionId, 'Partner account link is inactive');
+    return;
+  }
 
   if (redemption.fulfillment_type === 'CODE_POOL') {
     await AppDataSource.transaction(async (manager) => {
@@ -72,6 +84,9 @@ async function fulfillRedemption(redemptionId: string) {
   try {
     if (!baseUrl) throw new Error('Partner API URL is not configured');
     const parsed = new URL(baseUrl);
+    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+      throw new Error('Partner API URL is invalid');
+    }
     if (parsed.protocol !== 'https:' && process.env.NODE_ENV === 'production') {
       throw new Error('Partner API must use HTTPS in production');
     }
@@ -109,11 +124,14 @@ async function fulfillRedemption(redemptionId: string) {
 
     const externalRef = String(body.reference ?? body.id ?? requestId).slice(0, 100);
     await AppDataSource.transaction(async (manager) => {
-      await manager.query(
+      const updated = await manager.query(
         `UPDATE redemptions SET status='ISSUED',external_ref=?,issued_at=NOW()
          WHERE redemption_id=? AND status='PENDING'`,
         [externalRef, redemptionId],
       );
+      if (!updated.affectedRows) {
+        logger.error(`Redemption ${redemptionId} was no longer PENDING after partner success (externalRef=${externalRef})`);
+      }
     });
   } catch (error) {
     errorMessage = error instanceof Error ? error.message : 'Partner request failed';
@@ -143,7 +161,8 @@ async function processJob(job: Job, connection: Redis) {
 
 async function requeuePendingRedemptions(queue: Queue) {
   const pending = await AppDataSource.query(
-    `SELECT redemption_id FROM redemptions WHERE status='PENDING'
+    `SELECT redemption_id FROM redemptions
+     WHERE status='PENDING' AND created_at < NOW() - INTERVAL 1 MINUTE
      ORDER BY created_at LIMIT 500`,
   );
   for (const row of pending) {
@@ -152,7 +171,12 @@ async function requeuePendingRedemptions(queue: Queue) {
     const existing = await queue.getJob(jobId);
     if (existing) {
       const state = await existing.getState();
-      if (!['completed', 'failed'].includes(state)) continue;
+      if (state === 'failed') {
+        await failRedemption(redemptionId, 'Partner fulfillment failed after retries');
+        await existing.remove();
+        continue;
+      }
+      if (state !== 'completed') continue;
       await existing.remove();
     }
     await queue.add(
@@ -167,8 +191,9 @@ async function start() {
   await AppDataSource.initialize();
   const connection = new Redis(process.env.REDIS_URL ?? 'redis://127.0.0.1:6379', { maxRetriesPerRequest: null });
   const queueConnection = connection.duplicate();
+  const pubConnection = connection.duplicate();
   const queue = new Queue('bravoforest', { connection: queueConnection });
-  const worker = new Worker('bravoforest', (job) => processJob(job, connection), { connection });
+  const worker = new Worker('bravoforest', (job) => processJob(job, pubConnection), { connection });
 
   worker.on('failed', async (job, error) => {
     if (!job || job.name !== 'fulfill-redemption') return;
@@ -186,7 +211,12 @@ async function start() {
     void AppDataSource.query(
       `UPDATE recycling_sessions SET status='EXPIRED',completed_at=NOW()
        WHERE (status='WAITING_LOGIN' AND qr_expires_at<NOW())
-          OR (status='DEPOSITING' AND started_at<NOW()-INTERVAL 30 MINUTE)`,
+          OR (status='DEPOSITING'
+              AND COALESCE(last_activity_at, started_at) < NOW() - INTERVAL 30 MINUTE
+              AND NOT EXISTS (
+                SELECT 1 FROM deposit_items di
+                WHERE di.session_id = recycling_sessions.session_id AND di.is_accepted = 1
+              ))`,
     ).catch((error) => logger.error('Could not expire QR sessions', error instanceof Error ? error.stack : undefined));
   }, 60_000);
   expiryTimer.unref();
@@ -214,7 +244,7 @@ async function start() {
     clearInterval(expiryTimer);
     clearInterval(reconciliationTimer);
     await Promise.all([worker.close(), queue.close()]);
-    await Promise.all([connection.quit(), queueConnection.quit()]);
+    await Promise.all([connection.quit(), queueConnection.quit(), pubConnection.quit()]);
     await AppDataSource.destroy();
   };
   process.once('SIGTERM', () => void shutdown());

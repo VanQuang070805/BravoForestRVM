@@ -28,7 +28,10 @@ const CREATE_REFRESH_SESSION_SCRIPT = `
 
 const ROTATE_REFRESH_TOKEN_SCRIPT = `
   if redis.call('get', KEYS[1]) ~= 'active' then return 0 end
-  if redis.call('get', KEYS[2]) ~= ARGV[1] then return 0 end
+  if redis.call('get', KEYS[2]) ~= ARGV[1] then
+    redis.call('set', KEYS[1], 'revoked', 'EX', ARGV[3])
+    return 0
+  end
   if redis.call('exists', KEYS[3]) == 1 then return 0 end
   redis.call('del', KEYS[2])
   redis.call('set', KEYS[3], ARGV[2], 'EX', ARGV[3])
@@ -51,7 +54,7 @@ const VERIFY_OTP_SCRIPT = `
   if #stored ~= #expected then
     local attempts = redis.call('incr', KEYS[2])
     if attempts == 1 then redis.call('expire', KEYS[2], ARGV[2]) end
-    if attempts >= tonumber(ARGV[3]) then redis.call('del', KEYS[1], KEYS[2], KEYS[3], KEYS[4]) end
+    if attempts >= tonumber(ARGV[3]) then redis.call('del', KEYS[1], KEYS[2], KEYS[3]) end
     return {-1, ''}
   end
   local difference = 0
@@ -61,7 +64,7 @@ const VERIFY_OTP_SCRIPT = `
   if difference ~= 0 then
     local attempts = redis.call('incr', KEYS[2])
     if attempts == 1 then redis.call('expire', KEYS[2], ARGV[2]) end
-    if attempts >= tonumber(ARGV[3]) then redis.call('del', KEYS[1], KEYS[2], KEYS[3], KEYS[4]) end
+    if attempts >= tonumber(ARGV[3]) then redis.call('del', KEYS[1], KEYS[2], KEYS[3]) end
     return {-1, ''}
   end
   local pending = redis.call('get', KEYS[3]) or ''
@@ -183,8 +186,11 @@ export class AuthService {
   async register(dto: RegisterDto) {
     const email = dto.email.trim().toLowerCase();
     const phone = dto.phone?.trim() || null;
+    if (Buffer.byteLength(dto.password, 'utf8') > 72) {
+      throw new BadRequestException('Mật khẩu vượt quá giới hạn 72 byte.');
+    }
     const [existing] = await this.db.query(
-      `SELECT user_id FROM users WHERE LOWER(email)=? OR (? IS NOT NULL AND phone=?) LIMIT 1`,
+      `SELECT user_id FROM users WHERE email=? OR (? IS NOT NULL AND phone=?) LIMIT 1`,
       [email, phone, phone],
     );
     if (existing) throw new ConflictException('Email hoặc số điện thoại đã được sử dụng.');
@@ -200,7 +206,7 @@ export class AuthService {
       const pending = JSON.parse(value) as PendingRegistration;
       try {
         const userId = await this.db.transaction(async (manager) => {
-          const [existing] = await manager.query('SELECT user_id FROM users WHERE LOWER(email)=? OR (? IS NOT NULL AND phone=?) LIMIT 1 FOR UPDATE', [email, pending.phone, pending.phone]);
+          const [existing] = await manager.query('SELECT user_id FROM users WHERE email=? OR (? IS NOT NULL AND phone=?) LIMIT 1 FOR UPDATE', [email, pending.phone, pending.phone]);
           if (existing) throw new ConflictException('Email hoặc số điện thoại đã được sử dụng.');
           const [role] = await manager.query("SELECT role_id FROM roles WHERE role_name='CUSTOMER'");
           if (!role) throw new Error('Required CUSTOMER role is missing from the database seed');
@@ -223,10 +229,16 @@ export class AuthService {
   async requestPasswordReset(emailValue: string) {
     const email = emailValue.trim().toLowerCase();
     const [user] = await this.db.query(
-      `SELECT user_id FROM users WHERE LOWER(email)=? AND status='ACTIVE' AND deleted_at IS NULL LIMIT 1`,
+      `SELECT user_id FROM users WHERE email=? AND status='ACTIVE' AND deleted_at IS NULL LIMIT 1`,
       [email],
     );
-    if (!user) return { ok: true };
+    if (!user) {
+      const keys = this.otpKeys('password-reset', email);
+      if (!(await this.redis.set(keys.cooldown, '1', 'EX', 60, 'NX'))) {
+        throw new HttpException('Vui lòng đợi trước khi gửi mã mới.', HttpStatus.TOO_MANY_REQUESTS);
+      }
+      return { ok: true };
+    }
     await this.issueOtp(email, 'password-reset');
     return { ok: true };
   }
@@ -237,12 +249,15 @@ export class AuthService {
   }
 
   async resetPassword(emailValue: string, code: string, newPassword: string) {
+    if (Buffer.byteLength(newPassword, 'utf8') > 72) {
+      throw new BadRequestException('Mật khẩu mới vượt quá giới hạn 72 byte.');
+    }
     const email = emailValue.trim().toLowerCase();
     return this.verifyOtp('password-reset', email, code, async () => {
       const passwordHash = await hash(newPassword, 12);
       const result = await this.db.query(
         `UPDATE users SET password_hash=?,credential_version=credential_version+1
-         WHERE LOWER(email)=? AND status='ACTIVE' AND deleted_at IS NULL`,
+         WHERE email=? AND status='ACTIVE' AND deleted_at IS NULL`,
         [passwordHash, email],
       );
       if (!result.affectedRows) throw new BadRequestException('Không thể đổi mật khẩu cho tài khoản này.');
@@ -251,6 +266,9 @@ export class AuthService {
   }
 
   async changePassword(id: string, dto: ChangePasswordDto) {
+    if (Buffer.byteLength(dto.newPassword, 'utf8') > 72) {
+      throw new BadRequestException('Mật khẩu mới vượt quá giới hạn 72 byte.');
+    }
     const user = await this.users.createQueryBuilder('u').addSelect('u.passwordHash').where('u.id=:id', { id }).getOne();
     if (!user || user.status !== 'ACTIVE' || user.deletedAt) throw new UnauthorizedException();
     if (!(await compare(dto.currentPassword, user.passwordHash.replace(/^\$2y\$/, '$2b$')))) {
@@ -270,15 +288,16 @@ export class AuthService {
     let user = await this.users
       .createQueryBuilder('u')
       .addSelect('u.passwordHash')
-      .where('LOWER(u.email)=:identifier', { identifier })
+      .where('u.email=:identifier', { identifier })
       .getOne();
 
     // Staff can use the local part of their unique email as a short username
     // (for example, "admin" for admin@example.com). Customer login stays email-only.
-    if (!user && /^[a-z0-9_.-]{1,60}$/.test(identifier)) {
+    if (!user && audience === 'admin' && /^[a-z0-9_.-]{1,60}$/.test(identifier)) {
       const matches = await this.db.query(
         `SELECT u.user_id FROM users u JOIN roles r ON r.role_id=u.role_id
          WHERE r.role_name IN ('ADMIN','TECHNICIAN')
+           AND u.status='ACTIVE' AND u.deleted_at IS NULL
            AND LOWER(SUBSTRING_INDEX(u.email,'@',1)) COLLATE utf8mb4_unicode_ci = ? COLLATE utf8mb4_unicode_ci
          LIMIT 2`,
         [identifier],
@@ -328,11 +347,11 @@ export class AuthService {
 
     const accessToken = await this.jwt.signAsync(
       { sub: userId, role: user.role_name, jti: accessJti, ver: credentialVersion },
-      { secret: process.env.JWT_ACCESS_SECRET, expiresIn: accessTtl as never },
+      { secret: process.env.JWT_ACCESS_SECRET, expiresIn: accessTtl as never, algorithm: 'HS256' },
     );
     const refreshToken = await this.jwt.signAsync(
       { sub: userId, role: user.role_name, jti: refreshJti, sid: sessionId, ver: credentialVersion },
-      { secret: process.env.JWT_REFRESH_SECRET, expiresIn: refreshTtlSeconds },
+      { secret: process.env.JWT_REFRESH_SECRET, expiresIn: refreshTtlSeconds, algorithm: 'HS256' },
     );
     const tokenDigest = createHash('sha256').update(refreshToken).digest('hex');
     const saved = rotateFrom
@@ -364,7 +383,7 @@ export class AuthService {
     if (!token) throw new UnauthorizedException('Refresh token is required');
     let payload: RefreshPayload;
     try {
-      payload = await this.jwt.verifyAsync<RefreshPayload>(token, { secret: process.env.JWT_REFRESH_SECRET });
+      payload = await this.jwt.verifyAsync<RefreshPayload>(token, { secret: process.env.JWT_REFRESH_SECRET, algorithms: ['HS256'] });
     } catch {
       throw new UnauthorizedException('Invalid or expired refresh token');
     }
@@ -397,7 +416,7 @@ export class AuthService {
     if (!token) return;
     let payload: RefreshPayload;
     try {
-      payload = await this.jwt.verifyAsync<RefreshPayload>(token, { secret: process.env.JWT_REFRESH_SECRET });
+      payload = await this.jwt.verifyAsync<RefreshPayload>(token, { secret: process.env.JWT_REFRESH_SECRET, algorithms: ['HS256'] });
     } catch {
       return; // Expired or malformed tokens are already unusable.
     }
@@ -432,23 +451,31 @@ export class AuthService {
   }
 
   async updateProfile(id: string, dto: { fullName?: string; phone?: string }) {
-    const changes: Array<[string, string]> = [];
+    const changes: Array<[string, string | null]> = [];
     if (dto.fullName !== undefined) changes.push(['full_name', dto.fullName.trim()]);
-    if (dto.phone !== undefined) changes.push(['phone', dto.phone.trim()]);
+    if (dto.phone !== undefined) {
+      changes.push(['phone', dto.phone.trim()]);
+      changes.push(['phone_verified_at', null]);
+    }
     if (!changes.length) throw new BadRequestException('No changes supplied');
 
-    await this.db.transaction(async (manager) => {
-      const [user] = await manager.query('SELECT user_id FROM users WHERE user_id=? AND status=\'ACTIVE\' FOR UPDATE', [id]);
-      if (!user) throw new UnauthorizedException('Account is inactive');
-      if (dto.phone) {
-        const [duplicate] = await manager.query('SELECT user_id FROM users WHERE phone=? AND user_id<>?', [dto.phone.trim(), id]);
-        if (duplicate) throw new ConflictException('Phone number already exists');
-      }
-      await manager.query(`UPDATE users SET ${changes.map(([field]) => `${field}=?`).join(',')} WHERE user_id=?`, [
-        ...changes.map(([, value]) => value),
-        id,
-      ]);
-    });
+    try {
+      await this.db.transaction(async (manager) => {
+        const [user] = await manager.query("SELECT user_id FROM users WHERE user_id=? AND status='ACTIVE' AND deleted_at IS NULL FOR UPDATE", [id]);
+        if (!user) throw new UnauthorizedException('Account is inactive');
+        if (dto.phone) {
+          const [duplicate] = await manager.query('SELECT user_id FROM users WHERE phone=? AND user_id<>?', [dto.phone.trim(), id]);
+          if (duplicate) throw new ConflictException('Phone number already exists');
+        }
+        await manager.query(`UPDATE users SET ${changes.map(([field]) => `${field}=?`).join(',')} WHERE user_id=?`, [
+          ...changes.map(([, value]) => value),
+          id,
+        ]);
+      });
+    } catch (error) {
+      if (duplicateKey(error)) throw new ConflictException('Phone number already exists');
+      throw error;
+    }
     return this.profile(id);
   }
 }

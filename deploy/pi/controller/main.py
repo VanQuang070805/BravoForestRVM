@@ -1093,6 +1093,16 @@ class VisionController:
                     self.live_activity_until = 0.0
                 LOG.info("Đã đồng bộ vật phẩm vào phiên %s", event["sessionId"])
             except requests.RequestException as error:
+                status_code = getattr(getattr(error, "response", None), "status_code", None)
+                if status_code is not None and 400 <= int(status_code) < 500 and int(status_code) not in {408, 429}:
+                    LOG.error(
+                        "Loại bỏ sự kiện lỗi vĩnh viễn HTTP %s (key=%s) để tránh nghẽn hàng đợi: %s",
+                        status_code,
+                        event["idempotencyKey"],
+                        error,
+                    )
+                    self.events.remove(str(event["idempotencyKey"]))
+                    continue
                 LOG.warning("Chưa đồng bộ được vật phẩm, sẽ thử lại: %s", error)
                 break
 

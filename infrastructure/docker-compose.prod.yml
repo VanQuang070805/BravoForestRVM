@@ -70,7 +70,7 @@ services:
     environment:
       NODE_ENV: production
       API_URL: http://api:4000/api/v1
-    networks: [edge]
+    networks: [edge, api_edge]
     depends_on: { api: { condition: service_healthy } }
   nginx:
     image: nginx:1.27-alpine

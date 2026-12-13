@@ -63,6 +63,7 @@ export class BankFlowDto {
 export class SetFamilyDigitalOtpDto {
   @IsString() @Length(3, 150) login!: string;
   @IsString() @Length(8, 72) password!: string;
+  @IsOptional() @IsString() @Matches(/^\d{6}$/) currentDigitalOtp?: string;
   @IsString() @Matches(/^\d{6}$/) newDigitalOtp!: string;
 }
 

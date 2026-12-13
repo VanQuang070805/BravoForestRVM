@@ -55,7 +55,27 @@ function validSessionId(value: unknown): value is string {
   return typeof value === 'string' && /^\d{1,20}$/.test(value);
 }
 
+function assertSameOriginKioskRequest(request: Request) {
+  const host = request.headers.get('host');
+  const origin = request.headers.get('origin');
+  const secFetchSite = request.headers.get('sec-fetch-site');
+  if (secFetchSite && !['same-origin', 'none'].includes(secFetchSite)) {
+    return false;
+  }
+  if (origin && host) {
+    try {
+      if (new URL(origin).host !== host) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 export async function GET(request: Request) {
+  if (!assertSameOriginKioskRequest(request)) {
+    return Response.json({ message: 'Origin không hợp lệ.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+  }
   try {
     const query = new URL(request.url).searchParams;
     if (query.get('catalog') === '1') return proxy(await machineRequest('/machine/scan-options'));
@@ -69,10 +89,19 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!assertSameOriginKioskRequest(request)) {
+    return Response.json({ message: 'Origin không hợp lệ.' }, { status: 403, headers: { 'Cache-Control': 'no-store' } });
+  }
+  let body: { action?: string; mode?: string; sessionId?: string; statusToken?: string } | null = null;
   try {
-    const body = await request.json() as {
-      action?: string; mode?: string; sessionId?: string; statusToken?: string;
-    };
+    body = await request.json();
+  } catch {
+    return Response.json({ message: 'Dữ liệu JSON không hợp lệ.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (!body || typeof body !== 'object') {
+    return Response.json({ message: 'Yêu cầu không hợp lệ.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
+  }
+  try {
     if (body.action === 'create') {
       const mode = body.mode === 'GUEST' ? 'GUEST' : body.mode === 'MEMBER' ? 'MEMBER' : null;
       if (!mode) return Response.json({ message: 'Phương thức giao dịch không hợp lệ.' }, { status: 400 });

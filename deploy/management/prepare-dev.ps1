@@ -25,7 +25,7 @@ function Set-BravoForestFirewallRule {
         Remove-NetFirewallRule -DisplayName $ruleName
     }
     New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Action Allow `
-        -Protocol TCP -LocalPort 4000 -Profile Private,Public -RemoteAddress $remoteSubnet | Out-Null
+        -Protocol TCP -LocalPort 4000 -Profile Private -RemoteAddress $remoteSubnet | Out-Null
     New-Item -ItemType Directory -Force -Path $networkStateDirectory | Out-Null
     Set-Content -LiteralPath $networkStateFile -Value $remoteSubnet -Encoding Ascii
 }

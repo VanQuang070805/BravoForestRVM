@@ -5,11 +5,15 @@ export interface PageOptions {
   pageSize: number;
 }
 
+export function escapeLike(value: string, maxLength = 100): string {
+  return value.trim().slice(0, maxLength).replace(/[\\%_]/g, '\\$&');
+}
+
 export function pageOptions(page?: string, pageSize?: string): PageOptions {
-  const parsedPage = page && /^\d{1,8}$/.test(page) ? Number(page) : 1;
+  const parsedPage = page && /^\d{1,4}$/.test(page) ? Number(page) : 1;
   const parsedSize = pageSize && /^\d{1,3}$/.test(pageSize) ? Number(pageSize) : 20;
   return {
-    page: Math.max(1, parsedPage),
+    page: Math.min(1000, Math.max(1, parsedPage)),
     pageSize: Math.min(100, Math.max(1, parsedSize)),
   };
 }

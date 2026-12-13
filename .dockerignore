@@ -8,6 +8,12 @@ node_modules
 **/.env.*
 !**/.env.example
 infrastructure/certs
+infrastructure/certs-lan
+*.pem
+*.key
+*.sqlite3
+deploy/pi/.venv
+deploy/pi/models
 uploads
 storage
 logs
