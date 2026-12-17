@@ -47,6 +47,7 @@ test-results/
 .playwright-cli/
 .chart-data-*/
 .codex-build/
+.tmp_*/
 output/
 tmp/
 

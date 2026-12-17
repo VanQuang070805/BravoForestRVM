@@ -1,0 +1,279 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mxfile host="app.diagrams.net" agent="BravoForest UML-ERD Skill Suite" version="24.7.17">
+  <diagram id="d11r" name="11. Sơ đồ CSDL Quan hệ 3NF">
+    <mxGraphModel dx="1422" dy="860" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="2160" pageHeight="1460" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="2" value="&lt;b&gt;SƠ ĐỒ DỮ LIỆU QUAN HỆ SAU CHUẨN HÓA 3NF (MỨC LOGIC) – 24 BẢNG NGHIỆP VỤ CỐT LÕI (BAO GỒM 8 BẢNG TRUNG GIAN N:N)&lt;/b&gt;" style="text;html=1;align=center;verticalAlign=middle;fontFamily=Times New Roman;fontSize=15;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="1">
+          <mxGeometry x="20" y="14" width="2120" height="34" as="geometry" />
+        </mxCell>
+        <mxCell id="51" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="3" target="5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="52" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="7" target="5">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="53" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERone;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="9" target="11">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="54" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="11" target="13">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="55" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="15" target="17">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="56" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="19" target="17">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="57" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="17" target="21">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="515" y="355" />
+              <mxPoint x="1215" y="355" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="58" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="21" target="23">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="59" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="25" target="23">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="60" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="27" target="29">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="61" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="27" target="31">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="165" y="705" />
+              <mxPoint x="865" y="705" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="62" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="31" target="33">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="63" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="33" target="35">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="64" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="39" target="41">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="65" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="41" target="45">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="515" y="1055" />
+              <mxPoint x="1215" y="1055" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="66" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="43" target="45">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="67" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="47" target="49">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="68" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="39" target="47">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="165" y="1395" />
+              <mxPoint x="1565" y="1395" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="69" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="3" target="9">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="165" y="330" />
+              <mxPoint x="1215" y="330" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="70" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="9" target="21">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="71" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="9" target="29">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1045" y="165" />
+              <mxPoint x="1045" y="695" />
+              <mxPoint x="515" y="695" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="72" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="11" target="35">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1400" y="350" />
+              <mxPoint x="1400" y="720" />
+              <mxPoint x="1565" y="720" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="73" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="11" target="37">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1750" y="335" />
+              <mxPoint x="1750" y="710" />
+              <mxPoint x="1915" y="710" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="74" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=1;html=1;strokeColor=#000000;strokeWidth=1.2;startArrow=ERone;startFill=0;endArrow=ERmany;endFill=0;jumpStyle=arc;jumpSize=6;" edge="1" parent="1" source="11" target="45">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="1380" y="375" />
+              <mxPoint x="1380" y="1030" />
+              <mxPoint x="1215" y="1030" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="3" value="roles" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="45" y="78" width="240" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="4" value="&lt;b&gt;&lt;u&gt;role_id&lt;/u&gt;&lt;/b&gt; : tinyint(3) unsig&lt;br&gt;role_name : varchar(30)&lt;br&gt;description : varchar(200)" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="3">
+          <mxGeometry x="0" y="28" width="240" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="5" value="role_permissions [3NF N:N]" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=2.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="395" y="78" width="240" height="80" as="geometry" />
+        </mxCell>
+        <mxCell id="6" value="&lt;b&gt;&lt;u&gt;role_id&lt;/u&gt;&lt;/b&gt; : tinyint(3) unsig&lt;br&gt;&lt;b&gt;&lt;u&gt;permission_id&lt;/u&gt;&lt;/b&gt; : smallint(5) unsi" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="5">
+          <mxGeometry x="0" y="28" width="240" height="52" as="geometry" />
+        </mxCell>
+        <mxCell id="7" value="permissions" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="745" y="78" width="240" height="98" as="geometry" />
+        </mxCell>
+        <mxCell id="8" value="&lt;b&gt;&lt;u&gt;permission_id&lt;/u&gt;&lt;/b&gt; : smallint(5) unsi&lt;br&gt;code : varchar(60)&lt;br&gt;description : varchar(200)" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="7">
+          <mxGeometry x="0" y="28" width="240" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="9" value="users" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1095" y="78" width="240" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="10" value="&lt;b&gt;&lt;u&gt;user_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;role_id (FK) : tinyint(3) unsi&lt;br&gt;full_name : varchar(100)&lt;br&gt;email : varchar(150)&lt;br&gt;phone : varchar(20)&lt;br&gt;password_hash : varchar(255)&lt;br&gt;credential_version : int(10) unsigned" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="9">
+          <mxGeometry x="0" y="28" width="240" height="142" as="geometry" />
+        </mxCell>
+        <mxCell id="11" value="wallets" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1445" y="78" width="240" height="116" as="geometry" />
+        </mxCell>
+        <mxCell id="12" value="&lt;b&gt;&lt;u&gt;wallet_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;user_id : bigint(20) unsig&lt;br&gt;status : enum('ACTIVE','F&lt;br&gt;created_at : datetime" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="11">
+          <mxGeometry x="0" y="28" width="240" height="88" as="geometry" />
+        </mxCell>
+        <mxCell id="13" value="wallet_transactions" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1795" y="78" width="240" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="14" value="&lt;b&gt;&lt;u&gt;transaction_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;wallet_id (FK) : bigint(20) unsi&lt;br&gt;txn_type : enum('EARN','RED&lt;br&gt;points : int(11)&lt;br&gt;session_id : bigint(20) unsig&lt;br&gt;redemption_id (FK) : bigint(20) unsi&lt;br&gt;cashout_id (FK) : bigint(20) unsi" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="13">
+          <mxGeometry x="0" y="28" width="240" height="142" as="geometry" />
+        </mxCell>
+        <mxCell id="15" value="machine_locations" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="45" y="415" width="240" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="16" value="&lt;b&gt;&lt;u&gt;location_id&lt;/u&gt;&lt;/b&gt; : int(10) unsigned&lt;br&gt;name : varchar(150)&lt;br&gt;address : varchar(255)&lt;br&gt;ward : varchar(100)&lt;br&gt;district : varchar(100)" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="15">
+          <mxGeometry x="0" y="28" width="240" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="17" value="machine_deployments [3NF N:N]" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=2.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="395" y="415" width="240" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="18" value="&lt;b&gt;&lt;u&gt;deployment_id&lt;/u&gt;&lt;/b&gt; : int(10) unsigned&lt;br&gt;machine_id (FK) : int(10) unsigne&lt;br&gt;location_id (FK) : int(10) unsigne&lt;br&gt;deployed_at : datetime&lt;br&gt;removed_at : datetime" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="17">
+          <mxGeometry x="0" y="28" width="240" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="19" value="machines" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="745" y="415" width="240" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="20" value="&lt;b&gt;&lt;u&gt;machine_id&lt;/u&gt;&lt;/b&gt; : int(10) unsigned&lt;br&gt;machine_code : varchar(30)&lt;br&gt;serial_number : varchar(60)&lt;br&gt;model : varchar(80)&lt;br&gt;firmware_version : varchar(30)&lt;br&gt;operational_status : enum('ACTIVE','M" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="19">
+          <mxGeometry x="0" y="28" width="240" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="21" value="recycling_sessions [3NF N:N]" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=2.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1095" y="415" width="240" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="22" value="&lt;b&gt;&lt;u&gt;session_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;deployment_id (FK) : int(10) unsigne&lt;br&gt;user_id (FK) : bigint(20) unsi&lt;br&gt;qr_token : char(64)&lt;br&gt;qr_expires_at : datetime&lt;br&gt;status : enum('WAITING_LO" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="21">
+          <mxGeometry x="0" y="28" width="240" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="23" value="deposit_items [3NF N:N]" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=2.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1445" y="415" width="240" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="24" value="&lt;b&gt;&lt;u&gt;item_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;session_id (FK) : bigint(20) unsi&lt;br&gt;idempotency_key : varchar(64)&lt;br&gt;request_hash : char(64)&lt;br&gt;rule_id (FK) : int(10) unsigne&lt;br&gt;reject_reason_id (FK) : tinyint(3) unsi" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="23">
+          <mxGeometry x="0" y="28" width="240" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="25" value="point_rules" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1795" y="415" width="240" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="26" value="&lt;b&gt;&lt;u&gt;rule_id&lt;/u&gt;&lt;/b&gt; : int(10) unsigned&lt;br&gt;container_type_id (FK) : int(10) unsigne&lt;br&gt;points_per_item : smallint(5) unsi&lt;br&gt;valid_from : datetime&lt;br&gt;valid_to : datetime" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="25">
+          <mxGeometry x="0" y="28" width="240" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="27" value="partners" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="45" y="760" width="240" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="28" value="&lt;b&gt;&lt;u&gt;partner_id&lt;/u&gt;&lt;/b&gt; : int(10) unsigned&lt;br&gt;code : varchar(30)&lt;br&gt;name : varchar(100)&lt;br&gt;logo_url : varchar(255)&lt;br&gt;partner_type : enum('INTERNAL'," style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="27">
+          <mxGeometry x="0" y="28" width="240" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="29" value="user_partner_links [3NF N:N]" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=2.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="395" y="760" width="240" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="30" value="&lt;b&gt;&lt;u&gt;link_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;user_id (FK) : bigint(20) unsi&lt;br&gt;partner_id (FK) : int(10) unsigne&lt;br&gt;external_account_id : varchar(100)&lt;br&gt;token_ref : varchar(100)" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="29">
+          <mxGeometry x="0" y="28" width="240" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="31" value="vouchers" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="745" y="760" width="240" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="32" value="&lt;b&gt;&lt;u&gt;voucher_id&lt;/u&gt;&lt;/b&gt; : int(10) unsigned&lt;br&gt;partner_id (FK) : int(10) unsigne&lt;br&gt;category_id (FK) : int(10) unsigne&lt;br&gt;title : varchar(150)&lt;br&gt;description : text&lt;br&gt;terms : text" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="31">
+          <mxGeometry x="0" y="28" width="240" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="33" value="voucher_codes" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1095" y="760" width="240" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="34" value="&lt;b&gt;&lt;u&gt;code_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;voucher_id (FK) : int(10) unsigne&lt;br&gt;code : varchar(100)&lt;br&gt;status : enum('AVAILABLE'&lt;br&gt;expires_at : datetime" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="33">
+          <mxGeometry x="0" y="28" width="240" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="35" value="redemptions [3NF N:N]" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=2.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1445" y="760" width="240" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="36" value="&lt;b&gt;&lt;u&gt;redemption_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;wallet_id (FK) : bigint(20) unsi&lt;br&gt;voucher_id (FK) : int(10) unsigne&lt;br&gt;code_id : bigint(20) unsig&lt;br&gt;link_id (FK) : bigint(20) unsi&lt;br&gt;status : enum('PENDING','" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="35">
+          <mxGeometry x="0" y="28" width="240" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="37" value="training_point_requests [3NF N:N]" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=2.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1795" y="760" width="240" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="38" value="&lt;b&gt;&lt;u&gt;training_redemption_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;wallet_id (FK) : bigint(20) unsi&lt;br&gt;user_id (FK) : bigint(20) unsi&lt;br&gt;points : int(10) unsigned&lt;br&gt;training_points : decimal(14,4) un&lt;br&gt;points_per_step : int(10) unsigned" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="37">
+          <mxGeometry x="0" y="28" width="240" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="39" value="mock_bank_identities" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="45" y="1105" width="240" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="40" value="&lt;b&gt;&lt;u&gt;bank_identity_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;login : varchar(150)&lt;br&gt;password_hash : varchar(255)&lt;br&gt;digital_otp_hash : varchar(255)&lt;br&gt;bank_name : varchar(100)&lt;br&gt;account_holder_name : varchar(120)" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="39">
+          <mxGeometry x="0" y="28" width="240" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="41" value="mock_bank_accounts" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="395" y="1105" width="240" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="42" value="&lt;b&gt;&lt;u&gt;bank_account_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;user_id (FK) : bigint(20) unsi&lt;br&gt;bank_identity_id : bigint(20) unsig&lt;br&gt;verification_method : enum('BANK','EMA&lt;br&gt;active : tinyint(1)&lt;br&gt;bank_name : varchar(100)" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="41">
+          <mxGeometry x="0" y="28" width="240" height="124" as="geometry" />
+        </mxCell>
+        <mxCell id="43" value="cashout_policy" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="745" y="1105" width="240" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="44" value="&lt;b&gt;&lt;u&gt;policy_id&lt;/u&gt;&lt;/b&gt; : tinyint(3) unsig&lt;br&gt;enabled : tinyint(1)&lt;br&gt;points_per_step : int(10) unsigned&lt;br&gt;vnd_per_step : bigint(20) unsig&lt;br&gt;min_points : int(10) unsigned" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="43">
+          <mxGeometry x="0" y="28" width="240" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="45" value="cashout_requests [3NF N:N]" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=2.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1095" y="1105" width="240" height="170" as="geometry" />
+        </mxCell>
+        <mxCell id="46" value="&lt;b&gt;&lt;u&gt;cashout_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;wallet_id (FK) : bigint(20) unsi&lt;br&gt;user_id (FK) : bigint(20) unsi&lt;br&gt;bank_account_id (FK) : bigint(20) unsi&lt;br&gt;points : int(10) unsigned&lt;br&gt;amount_vnd : bigint(20) unsig&lt;br&gt;points_per_step : int(10) unsigned" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="45">
+          <mxGeometry x="0" y="28" width="240" height="142" as="geometry" />
+        </mxCell>
+        <mxCell id="47" value="admin_payout_source" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1445" y="1105" width="240" height="134" as="geometry" />
+        </mxCell>
+        <mxCell id="48" value="&lt;b&gt;&lt;u&gt;source_account_id&lt;/u&gt;&lt;/b&gt; : tinyint(3) unsig&lt;br&gt;bank_identity_id (FK) : bigint(20) unsi&lt;br&gt;balance_vnd : bigint(20) unsig&lt;br&gt;linked_by (FK) : bigint(20) unsi&lt;br&gt;updated_at : datetime" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="47">
+          <mxGeometry x="0" y="28" width="240" height="106" as="geometry" />
+        </mxCell>
+        <mxCell id="49" value="admin_payout_ledger" style="swimlane;fontStyle=3;align=center;startSize=28;horizontal=1;fillColor=#FFFFFF;fontColor=#000000;strokeColor=#000000;strokeWidth=1.2;swimlaneFillColor=#FFFFFF;rounded=0;fontFamily=Times New Roman;fontSize=11;html=1;" vertex="1" parent="1">
+          <mxGeometry x="1795" y="1105" width="240" height="152" as="geometry" />
+        </mxCell>
+        <mxCell id="50" value="&lt;b&gt;&lt;u&gt;ledger_id&lt;/u&gt;&lt;/b&gt; : bigint(20) unsig&lt;br&gt;cashout_id : bigint(20) unsig&lt;br&gt;amount_vnd : bigint(20)&lt;br&gt;balance_after_vnd : bigint(20) unsig&lt;br&gt;transfer_reference : varchar(120)&lt;br&gt;created_by (FK) : bigint(20) unsi" style="text;html=1;align=left;verticalAlign=top;spacingLeft=7;spacingTop=4;fontFamily=Times New Roman;fontSize=10;fontColor=#000000;fillColor=none;strokeColor=none;" vertex="1" parent="49">
+          <mxGeometry x="0" y="28" width="240" height="124" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
